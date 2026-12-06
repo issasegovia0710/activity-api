@@ -3,7 +3,6 @@ const router = express.Router();
 
 const actividadesController = require('../controllers/actividadesController');
 const dailyActivitiesController = require('../controllers/dailyActivitiesController');
-const ejerciciosController = require('../controllers/ejerciciosController');
 const { verificarToken } = require('../middlewares/authMiddleware');
 
 router.use(verificarToken);
@@ -13,8 +12,16 @@ router.use(verificarToken);
 // ===============================
 
 router.get('/tipos', actividadesController.verTiposDelUsuario);
+router.get('/resumen', actividadesController.verResumen);
 router.get('/', actividadesController.verActividadesDelUsuario);
 router.post('/procesar-vencidas', actividadesController.procesarVencidas);
+
+// Prioridades: guardar el orden completo después de arrastrar y soltar
+router.put('/prioridades/reordenar', actividadesController.reordenarPrioridades);
+
+// Submisiones
+router.put('/submisiones/:subId', actividadesController.editarSubmision);
+router.delete('/submisiones/:subId', actividadesController.eliminarSubmision);
 
 // ===============================
 // ACTIVIDADES DIARIAS
@@ -31,36 +38,18 @@ router.put('/diarias/:id/estado', dailyActivitiesController.cambiarEstadoActivid
 router.delete('/diarias/:id', dailyActivitiesController.eliminarActividadDiaria);
 
 // ===============================
-// EJERCICIOS Y RUTINAS
-// Base: /api/actividades/ejercicios
-// ===============================
-
-router.get('/ejercicios', ejerciciosController.verEjerciciosDelUsuario);
-router.post('/ejercicios', ejerciciosController.agregarEjercicio);
-
-router.get('/ejercicios/rutinas', ejerciciosController.verRutinasEjercicioDelUsuario);
-router.get('/ejercicios/rutinas/hoy', ejerciciosController.verRutinasEjercicioHoy);
-router.put('/ejercicios/rutinas/:id/completar-hoy', ejerciciosController.completarRutinaEjercicioHoy);
-router.get('/ejercicios/rutinas/:id', ejerciciosController.verRutinaEjercicioPorId);
-router.post('/ejercicios/rutinas', ejerciciosController.agregarRutinaEjercicio);
-router.put('/ejercicios/rutinas/:id', ejerciciosController.editarRutinaEjercicio);
-router.put('/ejercicios/rutinas/:id/estado', ejerciciosController.cambiarEstadoRutinaEjercicio);
-router.delete('/ejercicios/rutinas/:id', ejerciciosController.eliminarRutinaEjercicio);
-
-router.get('/ejercicios/:id', ejerciciosController.verEjercicioPorId);
-router.put('/ejercicios/:id', ejerciciosController.editarEjercicio);
-router.delete('/ejercicios/:id', ejerciciosController.eliminarEjercicio);
-
-// ===============================
 // ACTIVIDADES NORMALES DINÁMICAS
 // Estas van al final
 // ===============================
 
+router.get('/:id/submisiones', actividadesController.verSubmisiones);
+router.post('/:id/submisiones', actividadesController.agregarSubmision);
 router.get('/:id', actividadesController.verActividadPorId);
 router.post('/', actividadesController.agregarActividad);
 router.put('/:id/completar', actividadesController.completarActividad);
 router.put('/:id/orden-prioridad', actividadesController.actualizarOrdenPrioridad);
 router.put('/:id/cierre', actividadesController.editarCierreActividad);
+router.put('/:id/descripcion', actividadesController.editarDescripcion);
 router.put('/:id', actividadesController.editarActividad);
 router.delete('/:id', actividadesController.eliminarActividad);
 

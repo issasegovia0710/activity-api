@@ -37,7 +37,7 @@ USE actvitydaylife;
 SHOW TABLES;
 SELECT COUNT(*) FROM usuario;
 SELECT COUNT(*) FROM actividades;
-SELECT COUNT(*) FROM ejercicios;
+SELECT COUNT(*) FROM subactividades;
 ```
 
 Este respaldo del 29 de septiembre de 2026 **no contiene las modificaciones posteriores**.

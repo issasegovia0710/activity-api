@@ -1,67 +1,11 @@
 const jwt = require('jsonwebtoken');
 const db = require('../config/db');
+const { calcularNivelPorExp: calcularNivelPorExpBase } = require('../utils/progreso');
 
 const JWT_SECRET = process.env.JWT_SECRET || 'activity_secret_key';
 
 async function calcularNivelPorExp(exp) {
-  const expNumerica = Number(exp || 0);
-
-  const [nivelRows] = await db.query(
-    `
-      SELECT id, nivel, exp_necesario
-      FROM nivel
-      WHERE exp_necesario <= ?
-      ORDER BY exp_necesario DESC
-      LIMIT 1
-    `,
-    [expNumerica]
-  );
-
-  const nivelActual = nivelRows[0] || {
-    id: 1,
-    nivel: 1,
-    exp_necesario: 0,
-  };
-
-  const [siguienteRows] = await db.query(
-    `
-      SELECT id, nivel, exp_necesario
-      FROM nivel
-      WHERE exp_necesario > ?
-      ORDER BY exp_necesario ASC
-      LIMIT 1
-    `,
-    [Number(nivelActual.exp_necesario)]
-  );
-
-  const siguienteNivel = siguienteRows[0] || null;
-
-  const expNivelActual = Number(nivelActual.exp_necesario || 0);
-  const expSiguienteNivel = siguienteNivel
-    ? Number(siguienteNivel.exp_necesario || 0)
-    : expNivelActual;
-
-  const expEnNivel = expNumerica - expNivelActual;
-  const expParaSubir = siguienteNivel ? expSiguienteNivel - expNumerica : 0;
-
-  const rangoNivel = siguienteNivel
-    ? expSiguienteNivel - expNivelActual
-    : 1;
-
-  const porcentaje = siguienteNivel
-    ? Math.max(0, Math.min(100, Math.floor((expEnNivel / rangoNivel) * 100)))
-    : 100;
-
-  return {
-    nivel: Number(nivelActual.nivel || 1),
-    exp_actual: expNumerica,
-    exp_nivel_actual: expNivelActual,
-    siguiente_nivel: siguienteNivel ? Number(siguienteNivel.nivel) : null,
-    exp_siguiente_nivel: siguienteNivel ? expSiguienteNivel : null,
-    exp_en_nivel: expEnNivel,
-    exp_para_subir: expParaSubir,
-    porcentaje,
-  };
+  return calcularNivelPorExpBase(db, exp);
 }
 
 exports.login = async (req, res) => {

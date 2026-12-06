@@ -6,6 +6,9 @@ const { Server } = require('socket.io');
 
 const authRoutes = require('./routes/authRoutes');
 const actividadesRoutes = require('./routes/actividadesRoutes');
+const mascotaRoutes = require('./routes/mascotaRoutes');
+const iaRoutes = require('./routes/iaRoutes');
+const { asegurarEsquema } = require('./config/schema');
 
 const app = express();
 const server = http.createServer(app);
@@ -17,8 +20,16 @@ app.use(morgan('dev'));
 
 app.set('socketio', io);
 
+// Crea columnas/tablas nuevas (submisiones, mascota, fecha de terminado) la primera vez.
+app.use(async (req, res, next) => {
+  await asegurarEsquema();
+  next();
+});
+
 app.use('/api/auth', authRoutes);
 app.use('/api/actividades', actividadesRoutes);
+app.use('/api/mascota', mascotaRoutes);
+app.use('/api/ia', iaRoutes);
 
 app.get('/', (req, res) => {
   res.send('API Activity Modularizada');

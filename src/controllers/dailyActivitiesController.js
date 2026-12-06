@@ -1,4 +1,10 @@
 const db = require('../config/db');
+const {
+  aplicarBonoMascota,
+  porcentajeBonoMascota,
+  obtenerNivelMascota,
+  sumarExpUsuario,
+} = require('../utils/progreso');
 
 const DIAS_VALIDOS = ['L', 'M', 'MI', 'J', 'V', 'S', 'D'];
 const ZONA_HORARIA_APP = 'America/Mexico_City';
@@ -1092,7 +1098,9 @@ exports.completarActividadDiariaHoy = async (req, res) => {
       });
     }
 
-    const expGanada = Number(actividadPrevia.exp_value || 0);
+    const nivelMascota = await obtenerNivelMascota(connection, usuarioId);
+    const expBase = Number(actividadPrevia.exp_value || 0);
+    const expGanada = aplicarBonoMascota(expBase, nivelMascota);
 
     const fechaHoraCompletada = obtenerFechaHoraServidorMexico();
 
@@ -1115,27 +1123,8 @@ exports.completarActividadDiariaHoy = async (req, res) => {
       ]
     );
 
-    await connection.query(
-      `
-        UPDATE usuario
-        SET exp = exp + ?
-        WHERE id = ?
-      `,
-      [
-        expGanada,
-        Number(usuarioId),
-      ]
-    );
-
-    const [usuarioActualizadoRows] = await connection.query(
-      `
-        SELECT id, nombre_usuario, correo, exp, status, alta, nivel
-        FROM usuario
-        WHERE id = ?
-        LIMIT 1
-      `,
-      [Number(usuarioId)]
-    );
+    const progreso = await sumarExpUsuario(connection, usuarioId, expGanada);
+    const usuarioActualizadoRows = [progreso.usuario];
 
     await connection.commit();
 
@@ -1163,9 +1152,13 @@ exports.completarActividadDiariaHoy = async (req, res) => {
       dia: diaHoy,
       server_time: obtenerFechaHoraServidorMexico(),
       server_timezone: ZONA_HORARIA_APP,
+      exp_base: expBase,
       exp_ganada: expGanada,
+      bono_mascota_porcentaje: porcentajeBonoMascota(nivelMascota),
       actividad: actividadRespuesta,
       usuario: usuarioActualizadoRows[0] || null,
+      nivel_info: progreso.nivelInfo,
+      subio_nivel: progreso.subioNivel,
     });
   } catch (error) {
     await connection.rollback();
