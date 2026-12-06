@@ -1,7 +1,8 @@
 // Redacción con IA: corrige ortografía y da coherencia a las notas de una misión.
-// Requiere la variable de entorno ANTHROPIC_API_KEY (en Vercel: Settings → Environment Variables).
+// Usa Groq (plan gratis, sin tarjeta). Llave en https://console.groq.com/keys
+// Variable de entorno: GROQ_API_KEY (en Vercel: Settings → Environment Variables).
 
-const MODELO = process.env.IA_MODEL || 'claude-haiku-5-5';
+const MODELO = process.env.IA_MODEL || 'llama-3.3-70b-versatile';
 const LIMITE_CARACTERES = 6000;
 
 const INSTRUCCIONES = `Eres un corrector y redactor en español de México.
@@ -30,12 +31,12 @@ exports.redactar = async (req, res) => {
       });
     }
 
-    const apiKey = process.env.ANTHROPIC_API_KEY;
+    const apiKey = process.env.GROQ_API_KEY;
 
     if (!apiKey) {
       return res.status(503).json({
         status: 'error',
-        mensaje: 'La IA de redacción no está configurada. Falta ANTHROPIC_API_KEY en el servidor.',
+        mensaje: 'La IA de redacción no está configurada. Falta GROQ_API_KEY en el servidor.',
       });
     }
 
@@ -43,18 +44,20 @@ exports.redactar = async (req, res) => {
       ? `Misión: ${titulo}\n\nNotas:\n${texto}`
       : `Notas:\n${texto}`;
 
-    const respuesta = await fetch('https://api.anthropic.com/v1/messages', {
+    const respuesta = await fetch('https://api.groq.com/openai/v1/chat/completions', {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
-        'x-api-key': apiKey,
-        'anthropic-version': '2023-06-01',
+        authorization: `Bearer ${apiKey}`,
       },
       body: JSON.stringify({
         model: MODELO,
+        temperature: 0.3,
         max_tokens: 2000,
-        system: INSTRUCCIONES,
-        messages: [{ role: 'user', content: contenido }],
+        messages: [
+          { role: 'system', content: INSTRUCCIONES },
+          { role: 'user', content: contenido },
+        ],
       }),
     });
 
@@ -64,16 +67,15 @@ exports.redactar = async (req, res) => {
       console.error('Error de la IA:', respuesta.status, data?.error?.message);
       return res.status(502).json({
         status: 'error',
-        mensaje: 'La IA no pudo redactar el texto en este momento. Intenta de nuevo.',
+        mensaje:
+          respuesta.status === 429
+            ? 'La IA gratuita llegó a su límite por ahora. Intenta en un minuto.'
+            : 'La IA no pudo redactar el texto en este momento. Intenta de nuevo.',
         detalle: data?.error?.message,
       });
     }
 
-    const redactado = (Array.isArray(data.content) ? data.content : [])
-      .filter((bloque) => bloque.type === 'text')
-      .map((bloque) => bloque.text)
-      .join('')
-      .trim();
+    const redactado = String(data?.choices?.[0]?.message?.content || '').trim();
 
     if (!redactado) {
       return res.status(502).json({ status: 'error', mensaje: 'La IA regresó una respuesta vacía' });
