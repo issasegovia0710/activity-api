@@ -1,8 +1,10 @@
 // Redacción con IA: corrige ortografía y da coherencia a las notas de una misión.
-// Usa Groq (plan gratis, sin tarjeta). Llave en https://console.groq.com/keys
-// Variable de entorno: GROQ_API_KEY (en Vercel: Settings → Environment Variables).
+// Gratis, con cualquiera de estas dos llaves (en Vercel: Settings → Environment Variables):
+//   GEMINI_API_KEY -> Google AI Studio (https://aistudio.google.com/apikey)  [se usa primero]
+//   GROQ_API_KEY   -> Groq (https://console.groq.com/keys)
 
-const MODELO = process.env.IA_MODEL || 'llama-3.3-70b-versatile';
+const MODELO_GEMINI = process.env.IA_MODEL_GEMINI || 'gemini-2.5-flash';
+const MODELO_GROQ = process.env.IA_MODEL_GROQ || 'llama-3.3-70b-versatile';
 const LIMITE_CARACTERES = 6000;
 
 const INSTRUCCIONES = `Eres un corrector y redactor en español de México.
@@ -14,6 +16,73 @@ Tu trabajo:
 - Si las notas son una lista de pasos o pendientes, mantenlas como lista con guiones.
 - Mantén un tono natural y breve; no agregues saludos, títulos ni explicaciones.
 Responde únicamente con el texto final redactado.`;
+
+async function redactarConGemini(apiKey, contenido) {
+  const respuesta = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${MODELO_GEMINI}:generateContent`,
+    {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-goog-api-key': apiKey,
+      },
+      body: JSON.stringify({
+        system_instruction: { parts: [{ text: INSTRUCCIONES }] },
+        contents: [{ role: 'user', parts: [{ text: contenido }] }],
+        generationConfig: {
+          temperature: 0.3,
+          maxOutputTokens: 4000,
+          thinkingConfig: { thinkingBudget: 0 },
+        },
+      }),
+    }
+  );
+
+  const data = await respuesta.json().catch(() => ({}));
+
+  if (!respuesta.ok) {
+    return { ok: false, status: respuesta.status, error: data?.error?.message };
+  }
+
+  const partes = data?.candidates?.[0]?.content?.parts;
+  const texto = (Array.isArray(partes) ? partes : [])
+    .map((p) => p.text || '')
+    .join('')
+    .trim();
+
+  return { ok: true, texto, modelo: MODELO_GEMINI };
+}
+
+async function redactarConGroq(apiKey, contenido) {
+  const respuesta = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      authorization: `Bearer ${apiKey}`,
+    },
+    body: JSON.stringify({
+      model: MODELO_GROQ,
+      temperature: 0.3,
+      max_tokens: 2000,
+      messages: [
+        { role: 'system', content: INSTRUCCIONES },
+        { role: 'user', content: contenido },
+      ],
+    }),
+  });
+
+  const data = await respuesta.json().catch(() => ({}));
+
+  if (!respuesta.ok) {
+    return { ok: false, status: respuesta.status, error: data?.error?.message };
+  }
+
+  return {
+    ok: true,
+    texto: String(data?.choices?.[0]?.message?.content || '').trim(),
+    modelo: MODELO_GROQ,
+  };
+}
 
 exports.redactar = async (req, res) => {
   try {
@@ -31,51 +100,37 @@ exports.redactar = async (req, res) => {
       });
     }
 
-    const apiKey = process.env.GROQ_API_KEY;
-
-    if (!apiKey) {
-      return res.status(503).json({
-        status: 'error',
-        mensaje: 'La IA de redacción no está configurada. Falta GROQ_API_KEY en el servidor.',
-      });
-    }
-
     const contenido = titulo
       ? `Misión: ${titulo}\n\nNotas:\n${texto}`
       : `Notas:\n${texto}`;
 
-    const respuesta = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        model: MODELO,
-        temperature: 0.3,
-        max_tokens: 2000,
-        messages: [
-          { role: 'system', content: INSTRUCCIONES },
-          { role: 'user', content: contenido },
-        ],
-      }),
-    });
+    let resultado;
 
-    const data = await respuesta.json().catch(() => ({}));
-
-    if (!respuesta.ok) {
-      console.error('Error de la IA:', respuesta.status, data?.error?.message);
-      return res.status(502).json({
+    if (process.env.GEMINI_API_KEY) {
+      resultado = await redactarConGemini(process.env.GEMINI_API_KEY, contenido);
+    } else if (process.env.GROQ_API_KEY) {
+      resultado = await redactarConGroq(process.env.GROQ_API_KEY, contenido);
+    } else {
+      return res.status(503).json({
         status: 'error',
-        mensaje:
-          respuesta.status === 429
-            ? 'La IA gratuita llegó a su límite por ahora. Intenta en un minuto.'
-            : 'La IA no pudo redactar el texto en este momento. Intenta de nuevo.',
-        detalle: data?.error?.message,
+        mensaje: 'La IA de redacción no está configurada. Falta GEMINI_API_KEY en el servidor.',
       });
     }
 
-    const redactado = String(data?.choices?.[0]?.message?.content || '').trim();
+    if (!resultado.ok) {
+      console.error('Error de la IA:', resultado.status, resultado.error);
+      return res.status(502).json({
+        status: 'error',
+        mensaje:
+          resultado.status === 429
+            ? 'La IA gratuita llegó a su límite por ahora. Intenta en un minuto.'
+            : 'La IA no pudo redactar el texto en este momento. Intenta de nuevo.',
+        detalle: resultado.error,
+      });
+    }
+
+    const redactado = resultado.texto;
+    const MODELO = resultado.modelo;
 
     if (!redactado) {
       return res.status(502).json({ status: 'error', mensaje: 'La IA regresó una respuesta vacía' });
