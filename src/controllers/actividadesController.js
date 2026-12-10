@@ -7,6 +7,7 @@ const {
 } = require('../utils/tiempo');
 const { codigoDiaMexico } = require('../utils/dias');
 const { sumarExpUsuario } = require('../utils/progreso');
+const { revisarMetaDiaria, estadoMetaDiaria, metaParaRespuesta } = require('../utils/metasDia');
 const { expMision, MONEDAS_POR_MISION } = require('../utils/juego');
 const { obtenerBonosUsuario, obtenerJuego, sumarMonedas } = require('../utils/datosJuego');
 
@@ -705,8 +706,17 @@ async function completarActividadInterna(connection, usuario_id, actividadPrevia
 
   await compactarOrdenPrioridad(connection, usuario_id);
 
-  const progreso = await sumarExpUsuario(connection, usuario_id, expGanada);
+  let progreso = await sumarExpUsuario(connection, usuario_id, expGanada);
   await sumarMonedas(connection, usuario_id, MONEDAS_POR_MISION);
+
+  // Meta del día: cada 10 completadas hoy = +500 XP y +2 monedas.
+  const metaDia = await revisarMetaDiaria(connection, usuario_id);
+  if (metaDia.progresoUsuario) {
+    progreso = {
+      ...metaDia.progresoUsuario,
+      subioNivel: progreso.subioNivel || metaDia.progresoUsuario.subioNivel,
+    };
+  }
 
   let siguienteActividadId = null;
   const repetecion = String(actividadPrevia.repetecion || '').trim().toLowerCase();
@@ -724,6 +734,7 @@ async function completarActividadInterna(connection, usuario_id, actividadPrevia
     bonos,
     multiplicador,
     monedasGanadas: MONEDAS_POR_MISION,
+    metaDia: metaParaRespuesta(metaDia),
     siguienteActividadId,
     ...progreso,
   };
@@ -1246,6 +1257,7 @@ exports.completarActividad = async (req, res) => {
       bonos_detalle: resultado.bonos.detalle,
       multiplicador: resultado.multiplicador,
       monedas_ganadas: resultado.monedasGanadas,
+      meta_dia: resultado.metaDia,
       usuario: resultado.usuario,
       nivel_info: resultado.nivelInfo,
       subio_nivel: resultado.subioNivel,
@@ -2277,6 +2289,7 @@ function respuestaSubmisiones(res, mensaje, actividadId, submisiones, autoComple
     bono_mascota_porcentaje: autoCompletado ? autoCompletado.bonoPorcentaje : 0,
     monedas_ganadas: autoCompletado ? autoCompletado.monedasGanadas : 0,
     multiplicador: autoCompletado ? autoCompletado.multiplicador : 1,
+    meta_dia: autoCompletado ? autoCompletado.metaDia : null,
     usuario: autoCompletado ? autoCompletado.usuario : null,
     subio_nivel: autoCompletado ? autoCompletado.subioNivel : false,
   });
@@ -2539,7 +2552,9 @@ exports.verResumen = async (req, res) => {
       cursor = sumarDiasAFechaTexto(cursor, -1);
     }
 
-    // Metas del día: vida diaria de hoy + misiones que terminan hoy.
+    // Meta del día: lo que completaste hoy (misiones + vida diaria), en bloques de 10.
+    const metaDia = await estadoMetaDiaria(db, usuario_id);
+
     const [diariasHoy] = await db.query(
       `
         SELECT COUNT(*) AS total, COUNT(dal.id) AS hechas
@@ -2590,10 +2605,13 @@ exports.verResumen = async (req, res) => {
       racha_dias: racha,
       exp_semana: expSemana,
       exp_por_dia: semana,
+      // total/completadas/porcentaje se quedan para apps viejas, pero ahora significan la meta de 10.
       metas_dia: {
-        total: metasTotal,
-        completadas: metasHechas,
-        porcentaje: metasTotal === 0 ? 0 : Math.round((metasHechas / metasTotal) * 100),
+        ...metaDia,
+        total: metaDia.meta,
+        completadas: metaDia.progreso,
+        programadas_hoy: metasTotal,
+        programadas_hechas: metasHechas,
       },
     });
   } catch (error) {

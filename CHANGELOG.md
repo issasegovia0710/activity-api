@@ -1,5 +1,12 @@
 # Changelog — Activity API
 
+## 2.1.1 — 10 de diciembre de 2026
+
+- Tabla nueva `metas_dia_bonos` (se crea sola). Cada bloque de 10 completadas en el día paga 500 XP + 2 monedas una sola vez (UNIQUE usuario + fecha + bloque).
+- Las respuestas de completar misión, completar submisión (cuando cierra la misión) y completar vida diaria traen `meta_dia` (`progreso`, `meta`, `completadas_hoy`, `bonos_hoy`, `bonos_nuevos`, `exp_bono_ganada`, `monedas_bono_ganadas`).
+- `GET /api/actividades/resumen`: `metas_dia` ahora es la meta de 10 (se mantienen `total`/`completadas`/`porcentaje` para compatibilidad).
+- `PUT /api/actividades/submisiones/:subId` con `{ nombre }` para editar el texto (ya existía; ahora la app lo usa).
+
 ## 2.1.0 — 10 de diciembre de 2026
 
 ### Base de datos (se migra sola en la primera petición)

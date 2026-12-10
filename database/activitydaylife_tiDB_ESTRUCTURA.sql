@@ -179,3 +179,19 @@ CREATE TABLE IF NOT EXISTS ruleta_giros (
   CONSTRAINT fk_ruleta_usuario FOREIGN KEY (usuario_id) REFERENCES usuario (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
+-- ============================================================
+-- Versión 2.1.1: premio de la meta del día (cada 10 completadas = 500 XP + 2 monedas)
+-- ============================================================
+
+CREATE TABLE IF NOT EXISTS metas_dia_bonos (
+  id INT NOT NULL AUTO_INCREMENT,
+  usuario_id INT NOT NULL,
+  fecha DATE NOT NULL,
+  bloque INT NOT NULL,
+  exp INT NOT NULL DEFAULT 0,
+  monedas INT NOT NULL DEFAULT 0,
+  created_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_metas_dia_bloque (usuario_id, fecha, bloque),
+  CONSTRAINT fk_metas_dia_usuario FOREIGN KEY (usuario_id) REFERENCES usuario (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;

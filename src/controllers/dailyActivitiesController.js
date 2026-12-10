@@ -1,5 +1,6 @@
 const db = require('../config/db');
 const { sumarExpUsuario } = require('../utils/progreso');
+const { revisarMetaDiaria, metaParaRespuesta } = require('../utils/metasDia');
 const { expDiaria } = require('../utils/juego');
 const { obtenerBonosUsuario } = require('../utils/datosJuego');
 
@@ -1120,7 +1121,17 @@ exports.completarActividadDiariaHoy = async (req, res) => {
       ]
     );
 
-    const progreso = await sumarExpUsuario(connection, usuarioId, expGanada);
+    let progreso = await sumarExpUsuario(connection, usuarioId, expGanada);
+
+    // Meta del día: cada 10 completadas hoy = +500 XP y +2 monedas.
+    const metaDia = await revisarMetaDiaria(connection, usuarioId);
+    if (metaDia.progresoUsuario) {
+      progreso = {
+        ...metaDia.progresoUsuario,
+        subioNivel: progreso.subioNivel || metaDia.progresoUsuario.subioNivel,
+      };
+    }
+
     const usuarioActualizadoRows = [progreso.usuario];
 
     await connection.commit();
@@ -1152,6 +1163,7 @@ exports.completarActividadDiariaHoy = async (req, res) => {
       exp_base: expBase,
       exp_ganada: expGanada,
       bono_mascota_porcentaje: bonos.porcentaje_nivel,
+      meta_dia: metaParaRespuesta(metaDia),
       actividad: actividadRespuesta,
       usuario: usuarioActualizadoRows[0] || null,
       nivel_info: progreso.nivelInfo,
