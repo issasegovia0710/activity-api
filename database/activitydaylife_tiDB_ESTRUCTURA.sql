@@ -195,3 +195,8 @@ CREATE TABLE IF NOT EXISTS metas_dia_bonos (
   UNIQUE KEY uq_metas_dia_bloque (usuario_id, fecha, bloque),
   CONSTRAINT fk_metas_dia_usuario FOREIGN KEY (usuario_id) REFERENCES usuario (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+-- ============================================================
+-- Versión 2.1.2: la vida diaria también da monedas
+-- ============================================================
+ALTER TABLE daily_activity_logs ADD COLUMN coins_awarded INT NULL DEFAULT NULL;

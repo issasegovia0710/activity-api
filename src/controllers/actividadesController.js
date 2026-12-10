@@ -8,7 +8,7 @@ const {
 const { codigoDiaMexico } = require('../utils/dias');
 const { sumarExpUsuario } = require('../utils/progreso');
 const { revisarMetaDiaria, estadoMetaDiaria, metaParaRespuesta } = require('../utils/metasDia');
-const { expMision, MONEDAS_POR_MISION } = require('../utils/juego');
+const { expMision, desgloseMision, armarDesglose, MONEDAS_POR_MISION } = require('../utils/juego');
 const { obtenerBonosUsuario, obtenerJuego, sumarMonedas } = require('../utils/datosJuego');
 
 const DIAS_ORDEN = ['D', 'L', 'M', 'MI', 'J', 'V', 'S'];
@@ -735,6 +735,12 @@ async function completarActividadInterna(connection, usuario_id, actividadPrevia
     multiplicador,
     monedasGanadas: MONEDAS_POR_MISION,
     metaDia: metaParaRespuesta(metaDia),
+    desglose: armarDesglose({
+      lineas: desgloseMision(expBase, bonos, multiplicador),
+      monedasMision: MONEDAS_POR_MISION,
+      meta: metaDia,
+      tipo: 'mision',
+    }),
     siguienteActividadId,
     ...progreso,
   };
@@ -1258,6 +1264,7 @@ exports.completarActividad = async (req, res) => {
       multiplicador: resultado.multiplicador,
       monedas_ganadas: resultado.monedasGanadas,
       meta_dia: resultado.metaDia,
+      desglose: resultado.desglose,
       usuario: resultado.usuario,
       nivel_info: resultado.nivelInfo,
       subio_nivel: resultado.subioNivel,
@@ -2290,6 +2297,7 @@ function respuestaSubmisiones(res, mensaje, actividadId, submisiones, autoComple
     monedas_ganadas: autoCompletado ? autoCompletado.monedasGanadas : 0,
     multiplicador: autoCompletado ? autoCompletado.multiplicador : 1,
     meta_dia: autoCompletado ? autoCompletado.metaDia : null,
+    desglose: autoCompletado ? autoCompletado.desglose : null,
     usuario: autoCompletado ? autoCompletado.usuario : null,
     subio_nivel: autoCompletado ? autoCompletado.subioNivel : false,
   });

@@ -142,6 +142,8 @@ function calcularBonos(mascotas, objetos) {
     porcentaje_objetos: porcentajeObjetos,
     porcentaje_total: porcentajeNivel + porcentajeObjetos,
     extra_fijo: extraCollar + extraPelota,
+    extra_collar: extraCollar,
+    extra_pelota: extraPelota,
     detalle,
   };
 }
@@ -156,6 +158,86 @@ function expMision(base, bonos, multiplicador = 1) {
 // XP de vida diaria: solo el bono por nivel del equipo (los objetos son para misiones).
 function expDiaria(base, bonos) {
   return Math.round(Math.max(0, Number(base) || 0) * (1 + bonos.porcentaje_nivel / 100));
+}
+
+// ------------------------------------------------------------
+// Desglose de la XP ganada: de dónde sale cada punto.
+// Las líneas siempre suman exactamente lo mismo que expMision / expDiaria.
+// ------------------------------------------------------------
+
+function linea(id, concepto, exp, nota = null) {
+  return { id, concepto, exp: Math.round(Number(exp) || 0), nota };
+}
+
+function desgloseMision(base, bonos, multiplicador = 1) {
+  const b = Math.max(0, Number(base) || 0);
+  const conPorcentaje = Math.round(b * (1 + bonos.porcentaje_total / 100));
+  const porcentajeTotal = conPorcentaje - b;
+  const deNivel = Math.min(porcentajeTotal, Math.round((b * bonos.porcentaje_nivel) / 100));
+  const dePanuelo = porcentajeTotal - deNivel;
+  const collar = Number(bonos.extra_collar || 0);
+  const pelota = Number(bonos.extra_pelota || 0);
+  // Por si llega un objeto de XP fija que no sea collar ni pelota.
+  const otrosFijos = Math.max(0, Number(bonos.extra_fijo || 0) - collar - pelota);
+
+  const lineas = [linea('base', 'Misión', b, 'XP de la misión (prioridad, duración y repetición)')];
+
+  if (deNivel > 0) lineas.push(linea('mascotas', 'Mascotas del equipo', deNivel, `+${bonos.porcentaje_nivel}% por sus niveles`));
+  if (dePanuelo > 0) lineas.push(linea('panuelo', 'Pañuelo amarillo', dePanuelo, '+10% (mascota líder)'));
+  if (collar > 0) lineas.push(linea('collar', 'Collar con garra', collar, 'XP fija (mascota líder)'));
+  if (pelota > 0) lineas.push(linea('pelota', 'Pelota', pelota, 'XP fija (mascota del equipo)'));
+  if (otrosFijos > 0) lineas.push(linea('objetos', 'Objetos', otrosFijos));
+
+  const subtotal = conPorcentaje + Number(bonos.extra_fijo || 0);
+
+  if (Number(multiplicador) >= 2) {
+    lineas.push(linea('x2', 'Multiplicador x2', subtotal, 'Ruleta de la tortuga: dobla todo lo anterior'));
+  }
+
+  return lineas;
+}
+
+function desgloseDiaria(base, bonos) {
+  const b = Math.max(0, Number(base) || 0);
+  const total = expDiaria(b, bonos);
+  const lineas = [linea('base', 'Vida diaria', b, 'XP de la misión diaria')];
+  if (total - b > 0) {
+    lineas.push(linea('mascotas', 'Mascotas del equipo', total - b, `+${bonos.porcentaje_nivel}% por sus niveles`));
+  }
+  return lineas;
+}
+
+/**
+ * Arma el desglose completo que se manda a la app.
+ * - lineas: XP de la misión (suman exp_mision)
+ * - meta: XP extra por la meta del día (si se ganó)
+ * - monedas: de dónde salen las monedas
+ */
+function armarDesglose({ lineas, monedasMision = 0, meta = null, tipo = 'mision' }) {
+  const expMisionTotal = lineas.reduce((acc, l) => acc + l.exp, 0);
+  const extras = [];
+  const monedas = [];
+
+  if (monedasMision > 0) {
+    monedas.push({ id: 'mision', concepto: tipo === 'diaria' ? 'Vida diaria completada' : 'Misión completada', monedas: monedasMision });
+  }
+
+  if (meta && Number(meta.bonos_nuevos) > 0) {
+    extras.push(linea('meta_dia', 'Meta del día', meta.exp_bono_ganada, `${meta.meta} completadas hoy`));
+    monedas.push({ id: 'meta_dia', concepto: 'Meta del día', monedas: Number(meta.monedas_bono_ganadas) || 0 });
+  }
+
+  const expExtras = extras.reduce((acc, l) => acc + l.exp, 0);
+
+  return {
+    tipo,
+    lineas,
+    exp_mision: expMisionTotal,
+    extras,
+    exp_total: expMisionTotal + expExtras,
+    monedas,
+    monedas_total: monedas.reduce((acc, m) => acc + m.monedas, 0),
+  };
 }
 
 module.exports = {
@@ -176,4 +258,7 @@ module.exports = {
   calcularBonos,
   expMision,
   expDiaria,
+  desgloseMision,
+  desgloseDiaria,
+  armarDesglose,
 };

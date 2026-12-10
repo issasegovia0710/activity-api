@@ -1,8 +1,8 @@
 const db = require('../config/db');
 const { sumarExpUsuario } = require('../utils/progreso');
 const { revisarMetaDiaria, metaParaRespuesta } = require('../utils/metasDia');
-const { expDiaria } = require('../utils/juego');
-const { obtenerBonosUsuario } = require('../utils/datosJuego');
+const { expDiaria, desgloseDiaria, armarDesglose, MONEDAS_POR_MISION } = require('../utils/juego');
+const { obtenerBonosUsuario, sumarMonedas } = require('../utils/datosJuego');
 
 const DIAS_VALIDOS = ['L', 'M', 'MI', 'J', 'V', 'S', 'D'];
 const ZONA_HORARIA_APP = 'America/Mexico_City';
@@ -1121,7 +1121,20 @@ exports.completarActividadDiariaHoy = async (req, res) => {
       ]
     );
 
+    // Guarda las monedas del registro (si la columna nueva todavía no existe, no pasa nada).
+    try {
+      await connection.query('UPDATE daily_activity_logs SET coins_awarded = ? WHERE id = ?', [
+        MONEDAS_POR_MISION,
+        resultadoLog.insertId,
+      ]);
+    } catch (_) {
+      // columna pendiente de migrar
+    }
+
     let progreso = await sumarExpUsuario(connection, usuarioId, expGanada);
+
+    // Desde la 2.1.2 la vida diaria también da monedas.
+    await sumarMonedas(connection, usuarioId, MONEDAS_POR_MISION);
 
     // Meta del día: cada 10 completadas hoy = +500 XP y +2 monedas.
     const metaDia = await revisarMetaDiaria(connection, usuarioId);
@@ -1164,6 +1177,13 @@ exports.completarActividadDiariaHoy = async (req, res) => {
       exp_ganada: expGanada,
       bono_mascota_porcentaje: bonos.porcentaje_nivel,
       meta_dia: metaParaRespuesta(metaDia),
+      monedas_ganadas: MONEDAS_POR_MISION,
+      desglose: armarDesglose({
+        lineas: desgloseDiaria(expBase, bonos),
+        monedasMision: MONEDAS_POR_MISION,
+        meta: metaDia,
+        tipo: 'diaria',
+      }),
       actividad: actividadRespuesta,
       usuario: usuarioActualizadoRows[0] || null,
       nivel_info: progreso.nivelInfo,

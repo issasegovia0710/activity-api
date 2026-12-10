@@ -10,6 +10,10 @@ const COLUMNAS_ACTIVIDADES = {
   monedas_ganadas: 'INT NULL DEFAULT NULL',
 };
 
+const COLUMNAS_LOGS_DIARIAS = {
+  coins_awarded: 'INT NULL DEFAULT NULL',
+};
+
 const TABLAS = [
   `
     CREATE TABLE IF NOT EXISTS subactividades (
@@ -137,6 +141,23 @@ async function aplicarEsquema() {
 
   for (const sql of TABLAS) {
     await db.query(sql);
+  }
+
+  const [columnasLogs] = await db.query(
+    `
+      SELECT COLUMN_NAME AS nombre
+      FROM information_schema.COLUMNS
+      WHERE TABLE_SCHEMA = DATABASE()
+        AND TABLE_NAME = 'daily_activity_logs'
+    `
+  );
+  const existentesLogs = new Set(columnasLogs.map((c) => String(c.nombre).toLowerCase()));
+
+  for (const [columna, definicion] of Object.entries(COLUMNAS_LOGS_DIARIAS)) {
+    if (columnasLogs.length && !existentesLogs.has(columna)) {
+      await db.query(`ALTER TABLE daily_activity_logs ADD COLUMN ${columna} ${definicion}`);
+      console.log(`🛠  Columna agregada: daily_activity_logs.${columna}`);
+    }
   }
 
   // Antes duracion_horas era DECIMAL(5,2) y no dejaba pasar de 999.99 horas.

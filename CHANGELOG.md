@@ -1,5 +1,10 @@
 # Changelog — Activity API
 
+## 2.1.2 — 10 de diciembre de 2026
+
+- Las respuestas de completar misión, submisión (cuando cierra la misión) y vida diaria traen `desglose`: `lineas` (base, mascotas, pañuelo, collar, pelota, x2; suman exactamente `exp_ganada`), `extras` (meta del día), `exp_total`, `monedas` y `monedas_total`.
+- La vida diaria ahora suma 1 moneda (`monedas_ganadas`), y se guarda en la columna nueva `daily_activity_logs.coins_awarded`, que se crea sola.
+
 ## 2.1.1 — 10 de diciembre de 2026
 
 - Tabla nueva `metas_dia_bonos` (se crea sola). Cada bloque de 10 completadas en el día paga 500 XP + 2 monedas una sola vez (UNIQUE usuario + fecha + bloque).
