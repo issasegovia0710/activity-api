@@ -7,6 +7,7 @@ const { Server } = require('socket.io');
 const authRoutes = require('./routes/authRoutes');
 const actividadesRoutes = require('./routes/actividadesRoutes');
 const mascotaRoutes = require('./routes/mascotaRoutes');
+const mascotasRoutes = require('./routes/mascotasRoutes');
 const iaRoutes = require('./routes/iaRoutes');
 const { asegurarEsquema } = require('./config/schema');
 
@@ -29,10 +30,11 @@ app.use(async (req, res, next) => {
 app.use('/api/auth', authRoutes);
 app.use('/api/actividades', actividadesRoutes);
 app.use('/api/mascota', mascotaRoutes);
+app.use('/api/mascotas', mascotasRoutes);
 app.use('/api/ia', iaRoutes);
 
 app.get('/', (req, res) => {
-  res.send('API Activity Modularizada');
+  res.json({ api: 'Activity Day Life', version: require('../package.json').version });
 });
 
 app.use((req, res) => {

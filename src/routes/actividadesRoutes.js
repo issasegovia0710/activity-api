@@ -50,6 +50,8 @@ router.put('/:id/completar', actividadesController.completarActividad);
 router.put('/:id/orden-prioridad', actividadesController.actualizarOrdenPrioridad);
 router.put('/:id/cierre', actividadesController.editarCierreActividad);
 router.put('/:id/descripcion', actividadesController.editarDescripcion);
+router.put('/:id/multiplicador', actividadesController.usarMultiplicador);
+router.delete('/:id/multiplicador', actividadesController.quitarMultiplicador);
 router.put('/:id', actividadesController.editarActividad);
 router.delete('/:id', actividadesController.eliminarActividad);
 

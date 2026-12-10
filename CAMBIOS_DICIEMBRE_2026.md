@@ -4,8 +4,8 @@
 
 | Variable | Para qué |
 |---|---|
-| `ANTHROPIC_API_KEY` | IA de redacción de notas. Sin ella, el botón responde "no configurada". |
-| `IA_MODEL` (opcional) | Modelo a usar. Por defecto `claude-haiku-5-5`. |
+| `GEMINI_API_KEY` | IA de redacción de notas, gratis (Google AI Studio: aistudio.google.com/apikey). Modelo `gemini-2.5-flash`. |
+| `GROQ_API_KEY` (alternativa) | Si no hay llave de Gemini, usa Groq gratis (console.groq.com/keys). |
 
 ## Base de datos
 

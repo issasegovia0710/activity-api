@@ -1,0 +1,28 @@
+# Changelog — Activity API
+
+## 2.1.0 — 10 de diciembre de 2026
+
+### Base de datos (se migra sola en la primera petición)
+- `actividades.duracion_horas` pasa a `DECIMAL(12,2)`: ya acepta más de 1,000 horas.
+- `actividades`: columnas nuevas `multiplicador` (1 o 2) y `monedas_ganadas`.
+- Tablas nuevas: `mascotas_usuario`, `usuario_juego` (monedas, multiplicadores, recuperación gratis), `inventario_items` y `ruleta_giros`.
+- La tabla vieja `mascota` no se borra; el lobito se copia a `mascotas_usuario` con su nivel y XP.
+
+### Endpoints nuevos (`/api/mascotas`)
+- `GET /` estado completo (equipo, estancia, bloqueadas, monedas, objetos, tienda, ruleta, bonos).
+- `POST /:id/invertir`, `POST /:id/interactuar`, `POST /:id/recuperar`.
+- `PUT /:id/nombre`, `PUT /:id/posicion`, `PUT /:id/equipar`, `PUT /:id/desequipar`.
+- `POST /tienda/comprar`, `GET /ruleta`, `POST /ruleta/girar`.
+- `PUT|DELETE /api/actividades/:id/multiplicador` (usar o regresar un x2).
+- `GET /api/ia/estado` (público) para revisar que la IA esté configurada.
+- `GET /api/mascota` se queda por compatibilidad (devuelve la líder).
+
+### Reglas
+- Costo por nivel de mascota: 7,500 + 2,500 por cada 20 niveles.
+- XP de misión = base × (1 + % niveles del equipo + 10% pañuelo) + 500 collar + 200 pelota, × 2 si tiene multiplicador.
+- Vida diaria solo recibe el % por niveles del equipo.
+- 1 moneda por misión completada; objetos a 50 monedas; recuperar XP a 5 monedas (1 gratis).
+- Tortuga, tienda y ruleta se activan el `2026-12-20` (se puede cambiar con la variable `FECHA_LANZAMIENTO_MASCOTAS` en Vercel para probar antes).
+
+### IA
+- Prueba en orden `IA_MODEL_GEMINI`, `gemini-2.5-flash`, `gemini-2.5-flash-lite` y `gemini-3-flash-preview`; si todo falla usa Groq (si hay llave) y regresa el detalle del error.

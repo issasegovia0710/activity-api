@@ -35,7 +35,7 @@ CREATE TABLE IF NOT EXISTS `actividades` (
   `tipo` varchar(50) DEFAULT NULL,
   `prioridad` varchar(20) DEFAULT NULL,
   `valor_exp` int NOT NULL,
-  `duracion_horas` decimal(5,2) DEFAULT NULL,
+  `duracion_horas` decimal(12,2) DEFAULT NULL,
   `fecha_inicio` datetime DEFAULT NULL,
   `fecha_fin` datetime DEFAULT NULL,
   `actividad_autoacompletable` tinyint(1) NOT NULL DEFAULT '0',
@@ -47,6 +47,8 @@ CREATE TABLE IF NOT EXISTS `actividades` (
   `orden_prioridad` int DEFAULT NULL,
   `fecha_completada` datetime DEFAULT NULL,
   `exp_ganada` int DEFAULT NULL,
+  `multiplicador` int NOT NULL DEFAULT '1',
+  `monedas_ganadas` int DEFAULT NULL,
   PRIMARY KEY (`id`),
   KEY `usuario_id` (`usuario_id`),
   CONSTRAINT `actividades_ibfk_1` FOREIGN KEY (`usuario_id`) REFERENCES `usuario` (`id`) ON DELETE CASCADE
@@ -118,3 +120,62 @@ CREATE TABLE IF NOT EXISTS `mascota` (
   PRIMARY KEY (`usuario_id`),
   CONSTRAINT `fk_mascota_usuario` FOREIGN KEY (`usuario_id`) REFERENCES `usuario` (`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+-- ============================================================
+-- Versión 2.1.0: varias mascotas, objetos, monedas y ruleta
+-- (la tabla `mascota` vieja se queda; la API migra al lobito solita)
+-- ============================================================
+
+CREATE TABLE IF NOT EXISTS mascotas_usuario (
+  id INT NOT NULL AUTO_INCREMENT,
+  usuario_id INT NOT NULL,
+  especie VARCHAR(30) NOT NULL,
+  nombre VARCHAR(60) NOT NULL,
+  nivel INT NOT NULL DEFAULT 0,
+  exp_progreso INT NOT NULL DEFAULT 0,
+  exp_invertida_total INT NOT NULL DEFAULT 0,
+  animo INT NOT NULL DEFAULT 80,
+  ultima_interaccion DATETIME NULL DEFAULT NULL,
+  posicion INT NULL DEFAULT NULL,
+  created_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_mascotas_usuario_especie (usuario_id, especie),
+  KEY idx_mascotas_usuario_usuario (usuario_id),
+  CONSTRAINT fk_mascotas_usuario_usuario FOREIGN KEY (usuario_id) REFERENCES usuario (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+CREATE TABLE IF NOT EXISTS usuario_juego (
+  usuario_id INT NOT NULL,
+  monedas INT NOT NULL DEFAULT 0,
+  multiplicadores INT NOT NULL DEFAULT 0,
+  recuperacion_gratis TINYINT(1) NOT NULL DEFAULT 1,
+  created_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (usuario_id),
+  CONSTRAINT fk_usuario_juego_usuario FOREIGN KEY (usuario_id) REFERENCES usuario (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+CREATE TABLE IF NOT EXISTS inventario_items (
+  id INT NOT NULL AUTO_INCREMENT,
+  usuario_id INT NOT NULL,
+  item VARCHAR(30) NOT NULL,
+  mascota_id INT NULL DEFAULT NULL,
+  comprado_at DATETIME NULL DEFAULT NULL,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_inventario_usuario_item (usuario_id, item),
+  KEY idx_inventario_mascota (mascota_id),
+  CONSTRAINT fk_inventario_usuario FOREIGN KEY (usuario_id) REFERENCES usuario (id) ON DELETE CASCADE,
+  CONSTRAINT fk_inventario_mascota FOREIGN KEY (mascota_id) REFERENCES mascotas_usuario (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+CREATE TABLE IF NOT EXISTS ruleta_giros (
+  id INT NOT NULL AUTO_INCREMENT,
+  usuario_id INT NOT NULL,
+  fecha DATE NOT NULL,
+  premio VARCHAR(20) NOT NULL,
+  exp INT NOT NULL DEFAULT 0,
+  created_at DATETIME NULL DEFAULT NULL,
+  PRIMARY KEY (id),
+  KEY idx_ruleta_usuario_fecha (usuario_id, fecha),
+  CONSTRAINT fk_ruleta_usuario FOREIGN KEY (usuario_id) REFERENCES usuario (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+

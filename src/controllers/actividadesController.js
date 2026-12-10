@@ -6,12 +6,9 @@ const {
   sumarDiasAFechaTexto,
 } = require('../utils/tiempo');
 const { codigoDiaMexico } = require('../utils/dias');
-const {
-  aplicarBonoMascota,
-  porcentajeBonoMascota,
-  obtenerNivelMascota,
-  sumarExpUsuario,
-} = require('../utils/progreso');
+const { sumarExpUsuario } = require('../utils/progreso');
+const { expMision, MONEDAS_POR_MISION } = require('../utils/juego');
+const { obtenerBonosUsuario, obtenerJuego, sumarMonedas } = require('../utils/datosJuego');
 
 const DIAS_ORDEN = ['D', 'L', 'M', 'MI', 'J', 'V', 'S'];
 const DIAS_TODOS = ['L', 'M', 'MI', 'J', 'V', 'S', 'D'];
@@ -667,9 +664,10 @@ function formatearSubactividad(row) {
 async function completarActividadInterna(connection, usuario_id, actividadPrevia) {
   const auxiliarActual = leerAuxiliar(actividadPrevia.auxiliar);
   const auxiliarCumplida = crearAuxiliarCumplida(actividadPrevia, auxiliarActual);
-  const nivelMascota = await obtenerNivelMascota(connection, usuario_id);
+  const bonos = await obtenerBonosUsuario(connection, usuario_id);
   const expBase = Number(actividadPrevia.valor_exp || 0);
-  const expGanada = aplicarBonoMascota(expBase, nivelMascota);
+  const multiplicador = Number(actividadPrevia.multiplicador || 1) >= 2 ? 2 : 1;
+  const expGanada = expMision(expBase, bonos, multiplicador);
   const fechaCompletada = fechaHoraMexico();
 
   await connection.query(
@@ -679,7 +677,8 @@ async function completarActividadInterna(connection, usuario_id, actividadPrevia
           auxiliar = ?,
           orden_prioridad = NULL,
           fecha_completada = ?,
-          exp_ganada = ?
+          exp_ganada = ?,
+          monedas_ganadas = ?
       WHERE id = ?
         AND usuario_id = ?
     `,
@@ -687,6 +686,7 @@ async function completarActividadInterna(connection, usuario_id, actividadPrevia
       auxiliarCumplida,
       fechaCompletada,
       expGanada,
+      MONEDAS_POR_MISION,
       Number(actividadPrevia.id),
       Number(usuario_id),
     ]
@@ -706,6 +706,7 @@ async function completarActividadInterna(connection, usuario_id, actividadPrevia
   await compactarOrdenPrioridad(connection, usuario_id);
 
   const progreso = await sumarExpUsuario(connection, usuario_id, expGanada);
+  await sumarMonedas(connection, usuario_id, MONEDAS_POR_MISION);
 
   let siguienteActividadId = null;
   const repetecion = String(actividadPrevia.repetecion || '').trim().toLowerCase();
@@ -719,7 +720,10 @@ async function completarActividadInterna(connection, usuario_id, actividadPrevia
     fechaCompletada,
     expBase,
     expGanada,
-    bonoPorcentaje: porcentajeBonoMascota(nivelMascota),
+    bonoPorcentaje: bonos.porcentaje_total,
+    bonos,
+    multiplicador,
+    monedasGanadas: MONEDAS_POR_MISION,
     siguienteActividadId,
     ...progreso,
   };
@@ -822,7 +826,9 @@ const COLUMNAS_ACTIVIDAD = `
   estatus,
   auxiliar,
   DATE_FORMAT(fecha_completada, '%Y-%m-%d %H:%i:%s') AS fecha_completada,
-  exp_ganada
+  exp_ganada,
+  multiplicador,
+  monedas_ganadas
 `;
 
 function fechaCompletadaDeActividad(actividad) {
@@ -1236,6 +1242,10 @@ exports.completarActividad = async (req, res) => {
       exp_base: resultado.expBase,
       exp_ganada: resultado.expGanada,
       bono_mascota_porcentaje: resultado.bonoPorcentaje,
+      bono_extra_fijo: resultado.bonos.extra_fijo,
+      bonos_detalle: resultado.bonos.detalle,
+      multiplicador: resultado.multiplicador,
+      monedas_ganadas: resultado.monedasGanadas,
       usuario: resultado.usuario,
       nivel_info: resultado.nivelInfo,
       subio_nivel: resultado.subioNivel,
@@ -2265,6 +2275,8 @@ function respuestaSubmisiones(res, mensaje, actividadId, submisiones, autoComple
     mision_completada: !!autoCompletado,
     exp_ganada: autoCompletado ? autoCompletado.expGanada : 0,
     bono_mascota_porcentaje: autoCompletado ? autoCompletado.bonoPorcentaje : 0,
+    monedas_ganadas: autoCompletado ? autoCompletado.monedasGanadas : 0,
+    multiplicador: autoCompletado ? autoCompletado.multiplicador : 1,
     usuario: autoCompletado ? autoCompletado.usuario : null,
     subio_nivel: autoCompletado ? autoCompletado.subioNivel : false,
   });
@@ -2610,5 +2622,99 @@ exports.editarDescripcion = async (req, res) => {
   } catch (error) {
     console.error('Error al guardar notas:', error);
     return res.status(500).json({ status: 'error', mensaje: 'Error al guardar las notas', detalle: error.message });
+  }
+};
+
+
+// ===============================
+// MULTIPLICADOR x2 (premio de la ruleta de la tortuga)
+// PUT  /actividades/:id/multiplicador  -> usa uno en esta misión
+// DELETE /actividades/:id/multiplicador -> lo regresa al inventario
+// ===============================
+exports.usarMultiplicador = async (req, res) => {
+  const connection = await db.getConnection();
+
+  try {
+    await connection.beginTransaction();
+
+    const usuario_id = Number(req.usuario?.id);
+    const { id } = req.params;
+    const actividad = await buscarActividadDelUsuario(connection, id, usuario_id, true);
+
+    if (!actividad) {
+      await connection.rollback();
+      return res.status(404).json({ status: 'error', mensaje: 'Misión no encontrada' });
+    }
+
+    if (!estatusEsPendiente(actividad.estatus)) {
+      await connection.rollback();
+      return res.status(400).json({ status: 'error', mensaje: 'Solo puedes usarlo en misiones pendientes' });
+    }
+
+    if (Number(actividad.multiplicador || 1) >= 2) {
+      await connection.rollback();
+      return res.status(400).json({ status: 'error', mensaje: 'Esta misión ya tiene el x2' });
+    }
+
+    const juego = await obtenerJuego(connection, usuario_id, true);
+
+    if (juego.multiplicadores < 1) {
+      await connection.rollback();
+      return res.status(400).json({ status: 'error', mensaje: 'No tienes multiplicadores. Gánalos en la ruleta de la tortuga.' });
+    }
+
+    await connection.query(
+      'UPDATE usuario_juego SET multiplicadores = multiplicadores - 1 WHERE usuario_id = ?',
+      [usuario_id]
+    );
+    await connection.query(
+      'UPDATE actividades SET multiplicador = 2 WHERE id = ? AND usuario_id = ?',
+      [Number(id), usuario_id]
+    );
+
+    await connection.commit();
+
+    return res.status(200).json({
+      status: 'ok',
+      mensaje: '¡x2 activado! Esta misión dará el doble de XP al completarla.',
+      multiplicadores: juego.multiplicadores - 1,
+    });
+  } catch (error) {
+    await connection.rollback();
+    console.error('Error al usar multiplicador:', error);
+    return res.status(500).json({ status: 'error', mensaje: 'Error al usar el multiplicador', detalle: error.message });
+  } finally {
+    connection.release();
+  }
+};
+
+exports.quitarMultiplicador = async (req, res) => {
+  const connection = await db.getConnection();
+
+  try {
+    await connection.beginTransaction();
+
+    const usuario_id = Number(req.usuario?.id);
+    const { id } = req.params;
+    const actividad = await buscarActividadDelUsuario(connection, id, usuario_id, true);
+
+    if (!actividad || !estatusEsPendiente(actividad.estatus) || Number(actividad.multiplicador || 1) < 2) {
+      await connection.rollback();
+      return res.status(400).json({ status: 'error', mensaje: 'Esta misión no tiene un x2 que quitar' });
+    }
+
+    await obtenerJuego(connection, usuario_id, true);
+    await connection.query('UPDATE actividades SET multiplicador = 1 WHERE id = ? AND usuario_id = ?', [Number(id), usuario_id]);
+    await connection.query('UPDATE usuario_juego SET multiplicadores = multiplicadores + 1 WHERE usuario_id = ?', [usuario_id]);
+
+    await connection.commit();
+
+    return res.status(200).json({ status: 'ok', mensaje: 'Se regresó el x2 a tu inventario.' });
+  } catch (error) {
+    await connection.rollback();
+    console.error('Error al quitar multiplicador:', error);
+    return res.status(500).json({ status: 'error', mensaje: 'Error al quitar el multiplicador', detalle: error.message });
+  } finally {
+    connection.release();
   }
 };

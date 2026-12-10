@@ -1,10 +1,7 @@
 const db = require('../config/db');
-const {
-  aplicarBonoMascota,
-  porcentajeBonoMascota,
-  obtenerNivelMascota,
-  sumarExpUsuario,
-} = require('../utils/progreso');
+const { sumarExpUsuario } = require('../utils/progreso');
+const { expDiaria } = require('../utils/juego');
+const { obtenerBonosUsuario } = require('../utils/datosJuego');
 
 const DIAS_VALIDOS = ['L', 'M', 'MI', 'J', 'V', 'S', 'D'];
 const ZONA_HORARIA_APP = 'America/Mexico_City';
@@ -1098,9 +1095,9 @@ exports.completarActividadDiariaHoy = async (req, res) => {
       });
     }
 
-    const nivelMascota = await obtenerNivelMascota(connection, usuarioId);
+    const bonos = await obtenerBonosUsuario(connection, usuarioId);
     const expBase = Number(actividadPrevia.exp_value || 0);
-    const expGanada = aplicarBonoMascota(expBase, nivelMascota);
+    const expGanada = expDiaria(expBase, bonos);
 
     const fechaHoraCompletada = obtenerFechaHoraServidorMexico();
 
@@ -1154,7 +1151,7 @@ exports.completarActividadDiariaHoy = async (req, res) => {
       server_timezone: ZONA_HORARIA_APP,
       exp_base: expBase,
       exp_ganada: expGanada,
-      bono_mascota_porcentaje: porcentajeBonoMascota(nivelMascota),
+      bono_mascota_porcentaje: bonos.porcentaje_nivel,
       actividad: actividadRespuesta,
       usuario: usuarioActualizadoRows[0] || null,
       nivel_info: progreso.nivelInfo,

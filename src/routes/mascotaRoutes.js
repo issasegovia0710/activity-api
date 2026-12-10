@@ -1,14 +1,12 @@
+// Compatibilidad con la app anterior a la 2.1.0: GET /api/mascota devuelve la mascota líder.
 const express = require('express');
 const router = express.Router();
 
-const mascotaController = require('../controllers/mascotaController');
+const mascotasController = require('../controllers/mascotasController');
 const { verificarToken } = require('../middlewares/authMiddleware');
 
 router.use(verificarToken);
 
-router.get('/', mascotaController.verMascota);
-router.post('/invertir', mascotaController.invertirExp);
-router.post('/interactuar', mascotaController.interactuar);
-router.put('/nombre', mascotaController.cambiarNombre);
+router.get('/', mascotasController.verMascotaLider);
 
 module.exports = router;
