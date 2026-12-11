@@ -1,5 +1,11 @@
 # Changelog — Activity API
 
+## 2.1.3 — 10 de diciembre de 2026
+
+- La meta ya no es diaria: contador acumulado en `usuario_juego.meta_progreso` (y `meta_bonos` con el total de premios); columnas nuevas que se crean solas.
+- Cada 15 completadas (misiones + vida diaria) paga 500 XP + 2 monedas y el contador vuelve a 0. La primera vez arranca con lo que ya llevabas hoy.
+- `meta_dia` en las respuestas ahora trae `meta: 15`, `progreso`, `faltan`, `bonos_total`, `bonos_nuevos` (ya no `completadas_hoy` ni `bonos_hoy`).
+
 ## 2.1.2 — 10 de diciembre de 2026
 
 - Las respuestas de completar misión, submisión (cuando cierra la misión) y vida diaria traen `desglose`: `lineas` (base, mascotas, pañuelo, collar, pelota, x2; suman exactamente `exp_ganada`), `extras` (meta del día), `exp_total`, `monedas` y `monedas_total`.

@@ -10,8 +10,16 @@ const COLUMNAS_ACTIVIDADES = {
   monedas_ganadas: 'INT NULL DEFAULT NULL',
 };
 
-const COLUMNAS_LOGS_DIARIAS = {
-  coins_awarded: 'INT NULL DEFAULT NULL',
+// Columnas que se agregan a tablas que ya existen.
+const COLUMNAS_EXTRA = {
+  daily_activity_logs: {
+    coins_awarded: 'INT NULL DEFAULT NULL',
+  },
+  usuario_juego: {
+    // Meta de misiones: avance hacia las siguientes 15 (NULL = aún no se inicializa).
+    meta_progreso: 'INT NULL DEFAULT NULL',
+    meta_bonos: 'INT NOT NULL DEFAULT 0',
+  },
 };
 
 const TABLAS = [
@@ -143,20 +151,23 @@ async function aplicarEsquema() {
     await db.query(sql);
   }
 
-  const [columnasLogs] = await db.query(
-    `
-      SELECT COLUMN_NAME AS nombre
-      FROM information_schema.COLUMNS
-      WHERE TABLE_SCHEMA = DATABASE()
-        AND TABLE_NAME = 'daily_activity_logs'
-    `
-  );
-  const existentesLogs = new Set(columnasLogs.map((c) => String(c.nombre).toLowerCase()));
+  for (const [tabla, columnas] of Object.entries(COLUMNAS_EXTRA)) {
+    const [existentesRows] = await db.query(
+      `
+        SELECT COLUMN_NAME AS nombre
+        FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE()
+          AND TABLE_NAME = ?
+      `,
+      [tabla]
+    );
+    const existentes = new Set(existentesRows.map((c) => String(c.nombre).toLowerCase()));
 
-  for (const [columna, definicion] of Object.entries(COLUMNAS_LOGS_DIARIAS)) {
-    if (columnasLogs.length && !existentesLogs.has(columna)) {
-      await db.query(`ALTER TABLE daily_activity_logs ADD COLUMN ${columna} ${definicion}`);
-      console.log(`🛠  Columna agregada: daily_activity_logs.${columna}`);
+    for (const [columna, definicion] of Object.entries(columnas)) {
+      if (existentesRows.length && !existentes.has(columna)) {
+        await db.query(`ALTER TABLE ${tabla} ADD COLUMN ${columna} ${definicion}`);
+        console.log(`🛠  Columna agregada: ${tabla}.${columna}`);
+      }
     }
   }
 

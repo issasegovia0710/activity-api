@@ -223,8 +223,8 @@ function armarDesglose({ lineas, monedasMision = 0, meta = null, tipo = 'mision'
   }
 
   if (meta && Number(meta.bonos_nuevos) > 0) {
-    extras.push(linea('meta_dia', 'Meta del día', meta.exp_bono_ganada, `${meta.meta} completadas hoy`));
-    monedas.push({ id: 'meta_dia', concepto: 'Meta del día', monedas: Number(meta.monedas_bono_ganadas) || 0 });
+    extras.push(linea('meta_dia', 'Meta de misiones', meta.exp_bono_ganada, `Completaste ${meta.meta} misiones`));
+    monedas.push({ id: 'meta_dia', concepto: 'Meta de misiones', monedas: Number(meta.monedas_bono_ganadas) || 0 });
   }
 
   const expExtras = extras.reduce((acc, l) => acc + l.exp, 0);

@@ -1136,7 +1136,7 @@ exports.completarActividadDiariaHoy = async (req, res) => {
     // Desde la 2.1.2 la vida diaria también da monedas.
     await sumarMonedas(connection, usuarioId, MONEDAS_POR_MISION);
 
-    // Meta del día: cada 10 completadas hoy = +500 XP y +2 monedas.
+    // Meta de misiones: cada 15 completadas = +500 XP y +2 monedas (no se reinicia por día).
     const metaDia = await revisarMetaDiaria(connection, usuarioId);
     if (metaDia.progresoUsuario) {
       progreso = {

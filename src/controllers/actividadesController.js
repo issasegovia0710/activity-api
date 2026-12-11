@@ -709,7 +709,7 @@ async function completarActividadInterna(connection, usuario_id, actividadPrevia
   let progreso = await sumarExpUsuario(connection, usuario_id, expGanada);
   await sumarMonedas(connection, usuario_id, MONEDAS_POR_MISION);
 
-  // Meta del día: cada 10 completadas hoy = +500 XP y +2 monedas.
+  // Meta de misiones: cada 15 completadas = +500 XP y +2 monedas (no se reinicia por día).
   const metaDia = await revisarMetaDiaria(connection, usuario_id);
   if (metaDia.progresoUsuario) {
     progreso = {
@@ -2560,7 +2560,7 @@ exports.verResumen = async (req, res) => {
       cursor = sumarDiasAFechaTexto(cursor, -1);
     }
 
-    // Meta del día: lo que completaste hoy (misiones + vida diaria), en bloques de 10.
+    // Meta de misiones: cada 15 completadas (misiones + vida diaria), no se reinicia por día.
     const metaDia = await estadoMetaDiaria(db, usuario_id);
 
     const [diariasHoy] = await db.query(

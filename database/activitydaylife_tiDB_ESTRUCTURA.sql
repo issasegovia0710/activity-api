@@ -200,3 +200,9 @@ CREATE TABLE IF NOT EXISTS metas_dia_bonos (
 -- Versión 2.1.2: la vida diaria también da monedas
 -- ============================================================
 ALTER TABLE daily_activity_logs ADD COLUMN coins_awarded INT NULL DEFAULT NULL;
+
+-- ============================================================
+-- Versión 2.1.3: meta de misiones acumulada (cada 15, no se reinicia por día)
+-- ============================================================
+ALTER TABLE usuario_juego ADD COLUMN meta_progreso INT NULL DEFAULT NULL;
+ALTER TABLE usuario_juego ADD COLUMN meta_bonos INT NOT NULL DEFAULT 0;

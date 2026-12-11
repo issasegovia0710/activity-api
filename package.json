@@ -1,6 +1,6 @@
 {
   "name": "activity-api",
-  "version": "2.1.2",
+  "version": "2.1.3",
   "main": "src/app.js",
   "scripts": {
     "start": "node src/app.js",
