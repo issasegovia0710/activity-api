@@ -1,5 +1,14 @@
 # Changelog — Activity API
 
+## 2.3.0 — 21 de diciembre de 2026
+
+- `PUT /api/actividades/diarias/:id` acepta `submisiones: [{ id?, nombre }]` y deja la lista igual (agrega, renombra y quita).
+- `GET /api/actividades/diarias` trae `submisiones` y `submisiones_total`.
+- Notificaciones con la voz de la mascota (`utils/mascotaVoz.js`).
+- Avisos nuevos en el cron: ausencia (8 h, 24 h, 72 h sin abrir la app) y pendientes (10, 14, 18 y 21 h), solo de 9 a 21 h.
+- Columnas nuevas (se crean solas): `usuario_juego.ultima_actividad` y `push_suscripciones.aviso_mascota`. El resumen del inicio actualiza `ultima_actividad`.
+- `POST /api/push/probar` acepta `{ tipo }`: prueba, inicio, vencer, vencida, diaria, ausencia, pendientes.
+
 ## 2.2.1 — 21 de diciembre de 2026
 
 - Arreglo: `web-push` 4.x es un módulo ESM y en Vercel no cargaba con `require()` (por eso `configurado: false`). Se fija `web-push@3.6.7` (CommonJS).

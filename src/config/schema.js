@@ -20,6 +20,11 @@ const COLUMNAS_EXTRA = {
     // Meta de misiones: avance hacia las siguientes 15 (NULL = aún no se inicializa).
     meta_progreso: 'INT NULL DEFAULT NULL',
     meta_bonos: 'INT NOT NULL DEFAULT 0',
+    // Última vez que abrió la app (para los avisos de "te extraño" de la mascota).
+    ultima_actividad: 'DATETIME NULL DEFAULT NULL',
+  },
+  push_suscripciones: {
+    aviso_mascota: 'TINYINT(1) NOT NULL DEFAULT 1',
   },
 };
 
@@ -62,6 +67,7 @@ const TABLAS = [
       aviso_inicio TINYINT(1) NOT NULL DEFAULT 1,
       aviso_vencer TINYINT(1) NOT NULL DEFAULT 1,
       aviso_diarias TINYINT(1) NOT NULL DEFAULT 1,
+      aviso_mascota TINYINT(1) NOT NULL DEFAULT 1,
       dispositivo VARCHAR(255) NULL,
       ultimo_error VARCHAR(255) NULL,
       created_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,

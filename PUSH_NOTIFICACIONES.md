@@ -15,6 +15,10 @@ Avisos que se mandan:
 | Tu misión está por vencer ⏳ | 10 minutos antes de que venza |
 | Misión vencida ⚠️ | Cuando vence sin completarse |
 | Vida diaria 🌙 | A la hora programada, si todavía no la haces |
+| Te extraño 🥺 | Si llevas 8 h, 1 día o 3 días sin abrir la app (solo de 9 a 21 h) |
+| Pendientes 📋 | A las 10, 14, 18 y 21 h, si tienes pendientes y no estás en la app |
+
+Todos los avisos llegan firmados por tu mascota líder (ej. "🐺 Lunita").
 
 Cada aviso se manda una sola vez (tabla `push_enviadas`).
 

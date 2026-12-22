@@ -7,7 +7,12 @@ const {
   borrarSuscripcion,
   enviarAUsuario,
   procesarPendientes,
+  registrarActividad,
+  contarPendientes,
 } = require('../utils/push');
+const { datosMascota, textoMascota } = require('../utils/mascotaVoz');
+
+const TIPOS_PRUEBA = ['prueba', 'inicio', 'vencer', 'vencida', 'diaria', 'ausencia', 'pendientes'];
 
 // GET /api/push/clave-publica  (público)
 exports.verClavePublica = (req, res) => {
@@ -37,6 +42,8 @@ exports.suscribir = async (req, res) => {
       req.body?.dispositivo || req.headers['user-agent']
     );
 
+    await registrarActividad(db, req.usuario.id);
+
     return res.status(200).json({ status: 'ok', mensaje: 'Notificaciones activadas en este dispositivo.' });
   } catch (error) {
     return res.status(error.status || 500).json({
@@ -62,21 +69,40 @@ exports.desuscribir = async (req, res) => {
   }
 };
 
-// POST /api/push/probar  -> manda un aviso de prueba a todos tus dispositivos
+// POST /api/push/probar  { tipo }  -> tu mascota te manda un aviso de prueba
+// tipo: prueba | inicio | vencer | vencida | diaria | ausencia | pendientes
 exports.probar = async (req, res) => {
   try {
     if (!pushConfigurado()) {
       return res.status(503).json({
         status: 'error',
-        mensaje: 'Faltan las claves VAPID en Vercel (VAPID_PUBLIC_KEY y VAPID_PRIVATE_KEY).',
+        mensaje: motivoNoConfigurado() || 'Push no configurado en el servidor.',
       });
     }
 
-    const r = await enviarAUsuario(db, req.usuario.id, {
-      titulo: 'Activity Day Life ✅',
-      cuerpo: '¡Las notificaciones funcionan! Así te llegarán los avisos de tus misiones.',
-      tag: 'prueba',
+    const tipo = TIPOS_PRUEBA.includes(req.body?.tipo) ? req.body.tipo : 'prueba';
+    const usuarioId = req.usuario.id;
+    const mascota = await datosMascota(db, usuarioId);
+
+    // Datos reales para que la prueba se vea como el aviso de verdad.
+    let mision = 'Tu misión';
+    try {
+      const [rows] = await db.query(
+        "SELECT nombre FROM actividades WHERE usuario_id = ? AND estatus = 'pendiente' ORDER BY fecha_fin IS NULL, fecha_fin ASC LIMIT 1",
+        [Number(usuarioId)]
+      );
+      if (rows?.[0]?.nombre) mision = rows[0].nombre;
+    } catch (_) {}
+
+    const pendientes = tipo === 'pendientes' ? Math.max(1, await contarPendientes(db, usuarioId)) : 0;
+    const { titulo, cuerpo } = textoMascota(mascota, tipo, {
+      mision,
+      hora: 'en 10 min',
+      horas: 24,
+      pendientes,
     });
+
+    const r = await enviarAUsuario(db, usuarioId, { titulo, cuerpo, tag: `prueba-${tipo}` });
 
     if (!r.suscripciones) {
       return res.status(404).json({
@@ -88,8 +114,11 @@ exports.probar = async (req, res) => {
     return res.status(r.enviados ? 200 : 502).json({
       status: r.enviados ? 'ok' : 'error',
       mensaje: r.enviados
-        ? `Aviso enviado a ${r.enviados} dispositivo(s).`
+        ? `${mascota.nombre} te mandó un aviso de prueba (${r.enviados} dispositivo(s)).`
         : `No se pudo entregar el aviso (${(r.errores || []).join(', ')}).`,
+      tipo,
+      titulo,
+      cuerpo,
       ...r,
     });
   } catch (error) {

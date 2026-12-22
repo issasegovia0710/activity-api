@@ -8,6 +8,7 @@
 const crypto = require('crypto');
 const { fechaHoraMexico, fechaHoyMexico } = require('./tiempo');
 const { codigoDiaMexico } = require('./dias');
+const { datosMascota, textoMascota } = require('./mascotaVoz');
 
 // Ojo: se usa web-push 3.x (CommonJS). La 4.x es ESM y en Vercel no carga con require().
 let webpush = null;
@@ -31,6 +32,13 @@ function motivoNoConfigurado() {
 // Ventana hacia atrás para alcanzar avisos si el cron se atrasó.
 const VENTANA_MINUTOS = 20;
 const MINUTOS_ANTES_DE_VENCER = 10;
+
+// Recordatorio de pendientes (hora México) y avisos de "te extraño".
+const HORAS_PENDIENTES = [10, 14, 18, 21];
+const HORAS_AUSENCIA = [8, 24, 72];
+// La mascota duerme de 23 a 7: a esas horas no manda mensajes "de cariño".
+const HORA_DESPIERTA = 9;
+const HORA_DORMIR = 22;
 
 let vapidListo = false;
 
@@ -94,8 +102,8 @@ async function guardarSuscripcion(conexion, usuarioId, suscripcion, prefs = {}, 
   await conexion.query(
     `
       INSERT INTO push_suscripciones
-        (usuario_id, endpoint, endpoint_hash, p256dh, auth, aviso_inicio, aviso_vencer, aviso_diarias, dispositivo)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        (usuario_id, endpoint, endpoint_hash, p256dh, auth, aviso_inicio, aviso_vencer, aviso_diarias, aviso_mascota, dispositivo)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON DUPLICATE KEY UPDATE
         usuario_id = VALUES(usuario_id),
         p256dh = VALUES(p256dh),
@@ -103,6 +111,7 @@ async function guardarSuscripcion(conexion, usuarioId, suscripcion, prefs = {}, 
         aviso_inicio = VALUES(aviso_inicio),
         aviso_vencer = VALUES(aviso_vencer),
         aviso_diarias = VALUES(aviso_diarias),
+        aviso_mascota = VALUES(aviso_mascota),
         dispositivo = VALUES(dispositivo),
         ultimo_error = NULL
     `,
@@ -115,6 +124,7 @@ async function guardarSuscripcion(conexion, usuarioId, suscripcion, prefs = {}, 
       valor(prefs.inicio),
       valor(prefs.vencer),
       valor(prefs.diarias),
+      valor(prefs.mascota),
       dispositivo ? String(dispositivo).slice(0, 250) : null,
     ]
   );
@@ -135,7 +145,12 @@ async function borrarSuscripcion(conexion, usuarioId, endpoint) {
 async function enviarAUsuario(conexion, usuarioId, aviso, filtro = null) {
   if (!asegurarVapid()) return { enviados: 0, fallidos: 0, sin_configurar: true };
 
-  const columna = { inicio: 'aviso_inicio', vencer: 'aviso_vencer', diarias: 'aviso_diarias' }[filtro];
+  const columna = {
+    inicio: 'aviso_inicio',
+    vencer: 'aviso_vencer',
+    diarias: 'aviso_diarias',
+    mascota: 'aviso_mascota',
+  }[filtro];
 
   const [subs] = await conexion.query(
     `SELECT id, endpoint, p256dh, auth FROM push_suscripciones WHERE usuario_id = ? ${columna ? `AND ${columna} = 1` : ''}`,
@@ -190,12 +205,74 @@ async function reservarAviso(conexion, usuarioId, clave) {
   return Number(r?.affectedRows || 0) === 1;
 }
 
+/** Guarda la última vez que el usuario usó la app (para los avisos de "te extraño"). */
+async function registrarActividad(conexion, usuarioId) {
+  try {
+    await conexion.query('INSERT IGNORE INTO usuario_juego (usuario_id) VALUES (?)', [Number(usuarioId)]);
+    await conexion.query('UPDATE usuario_juego SET ultima_actividad = ? WHERE usuario_id = ?', [
+      fechaHoraMexico(),
+      Number(usuarioId),
+    ]);
+  } catch (_) {
+    // la columna se crea sola; si aún no existe no pasa nada
+  }
+}
+
+/** Cuántas cosas tiene pendientes HOY: misiones ya empezadas + vida diaria de hoy sin hacer. */
+async function contarPendientes(conexion, usuarioId) {
+  const ahora = fechaHoraMexico();
+  const hoy = fechaHoyMexico();
+
+  const [misiones] = await conexion.query(
+    `
+      SELECT COUNT(*) AS total
+      FROM actividades
+      WHERE usuario_id = ?
+        AND estatus = 'pendiente'
+        AND (fecha_inicio IS NULL OR fecha_inicio <= ?)
+    `,
+    [Number(usuarioId), ahora]
+  );
+
+  let diarias = [{ total: 0 }];
+  try {
+    [diarias] = await conexion.query(
+      `
+        SELECT COUNT(*) AS total
+        FROM daily_activities da
+        LEFT JOIN daily_activity_logs dal
+          ON dal.daily_activity_id = da.id
+          AND dal.user_id = da.user_id
+          AND dal.completed_date = ?
+        WHERE da.user_id = ?
+          AND da.deleted_at IS NULL
+          AND da.is_active = 1
+          AND dal.id IS NULL
+          AND JSON_CONTAINS(da.repeat_days, JSON_QUOTE(?))
+      `,
+      [hoy, Number(usuarioId), codigoDiaMexico()]
+    );
+  } catch (_) {
+    diarias = [{ total: 0 }];
+  }
+
+  return Number(misiones?.[0]?.total || 0) + Number(diarias?.[0]?.total || 0);
+}
+
+// Cache por corrida para no leer la mascota de cada usuario muchas veces.
+async function mascotaDe(cache, conexion, usuarioId) {
+  if (!cache.has(usuarioId)) cache.set(usuarioId, await datosMascota(conexion, usuarioId));
+  return cache.get(usuarioId);
+}
+
 /**
- * Lo llama el cron (cada minuto). Busca:
- *  - misiones que empiezan ahora            -> "Misión activa"
- *  - misiones que vencen en 10 minutos      -> "Tu misión está por vencer"
- *  - misiones que acaban de vencer          -> "Misión vencida"
- *  - vida diaria de hoy a su hora, sin hacer -> "Vida diaria"
+ * Lo llama el cron (cada minuto). La mascota líder avisa:
+ *  - misiones que empiezan ahora             -> inicio
+ *  - misiones que vencen en 10 minutos       -> vencer
+ *  - misiones que acaban de vencer           -> vencida
+ *  - vida diaria de hoy a su hora, sin hacer -> diaria
+ *  - llevas mucho sin abrir la app (8h/24h/72h) -> ausencia
+ *  - a las 10, 14, 18 y 21 h: cuántas pendientes tienes -> pendientes
  */
 async function procesarPendientes(conexion) {
   if (!asegurarVapid()) return { ok: false, mensaje: motivoNoConfigurado() || 'Push no configurado' };
@@ -203,6 +280,9 @@ async function procesarPendientes(conexion) {
   const ahora = fechaHoraMexico();
   const desde = sumarMinutos(ahora, -VENTANA_MINUTOS);
   const hasta10 = sumarMinutos(ahora, MINUTOS_ANTES_DE_VENCER);
+  const horaActual = Number(ahora.slice(11, 13));
+  const minutoActual = Number(ahora.slice(14, 16));
+  const despierta = horaActual >= HORA_DESPIERTA && horaActual <= HORA_DORMIR - 1;
 
   const [usuarios] = await conexion.query('SELECT DISTINCT usuario_id FROM push_suscripciones');
   const ids = usuarios.map((u) => Number(u.usuario_id)).filter(Boolean);
@@ -245,8 +325,8 @@ async function procesarPendientes(conexion) {
           usuarioId: m.usuario_id,
           clave: `m${m.id}-inicio-${m.fecha_inicio}`,
           filtro: 'inicio',
-          titulo: 'Misión activa ✅',
-          cuerpo: `${nombre} ya empezó. ¡Tú puedes! 💪`,
+          tipo: 'inicio',
+          datos: { mision: nombre },
           tag: `mision-${m.id}`,
         });
       }
@@ -260,8 +340,8 @@ async function procesarPendientes(conexion) {
           usuarioId: m.usuario_id,
           clave: `m${m.id}-vence10-${m.fecha_fin}`,
           filtro: 'vencer',
-          titulo: 'Tu misión está por vencer ⏳',
-          cuerpo: `${nombre} vence a las ${horaCorta(m.fecha_fin)}`,
+          tipo: 'vencer',
+          datos: { mision: nombre, hora: horaCorta(m.fecha_fin) },
           tag: `mision-${m.id}`,
         });
       }
@@ -271,8 +351,8 @@ async function procesarPendientes(conexion) {
           usuarioId: m.usuario_id,
           clave: `m${m.id}-vencida-${m.fecha_fin}`,
           filtro: 'vencer',
-          titulo: 'Misión vencida ⚠️',
-          cuerpo: `${nombre} ya venció.`,
+          tipo: 'vencida',
+          datos: { mision: nombre },
           tag: `mision-${m.id}`,
         });
       }
@@ -308,17 +388,77 @@ async function procesarPendientes(conexion) {
       usuarioId: d.user_id,
       clave: `d${d.id}-${hoy}`,
       filtro: 'diarias',
-      titulo: 'Vida diaria 🌙',
-      cuerpo: `Es hora de: ${d.name}`,
+      tipo: 'diaria',
+      datos: { mision: d.name },
       tag: `diaria-${d.id}`,
     });
   }
 
+  // ---------------- Mensajes de la mascota (solo de día) ----------------
+  if (despierta) {
+    let actividad = [];
+    try {
+      [actividad] = await conexion.query(
+        `
+          SELECT usuario_id, DATE_FORMAT(ultima_actividad, '%Y-%m-%d %H:%i:%s') AS ultima
+          FROM usuario_juego
+          WHERE usuario_id IN (?)
+            AND ultima_actividad IS NOT NULL
+        `,
+        [ids]
+      );
+    } catch (_) {
+      actividad = [];
+    }
+
+    const ultimaPorUsuario = new Map(actividad.map((a) => [Number(a.usuario_id), a.ultima]));
+
+    // "Te extraño": una vez por cada umbral (8 h, 24 h, 72 h) en cada ausencia.
+    for (const [usuarioId, ultima] of ultimaPorUsuario) {
+      const umbral = [...HORAS_AUSENCIA].reverse().find((h) => ultima <= sumarMinutos(ahora, -h * 60));
+      if (!umbral) continue;
+
+      avisos.push({
+        usuarioId,
+        clave: `ausente${umbral}-${ultima}`,
+        filtro: 'mascota',
+        tipo: 'ausencia',
+        datos: { horas: umbral },
+        tag: 'mascota-ausencia',
+      });
+    }
+
+    // Recordatorio de pendientes a ciertas horas (si no estás usando la app en ese momento).
+    if (HORAS_PENDIENTES.includes(horaActual) && minutoActual < VENTANA_MINUTOS) {
+      for (const usuarioId of ids) {
+        const ultima = ultimaPorUsuario.get(usuarioId);
+        if (ultima && ultima > sumarMinutos(ahora, -45)) continue;
+
+        const pendientes = await contarPendientes(conexion, usuarioId);
+        if (pendientes <= 0) continue;
+
+        avisos.push({
+          usuarioId,
+          clave: `pend-${hoy}-${horaActual}`,
+          filtro: 'mascota',
+          tipo: 'pendientes',
+          datos: { pendientes },
+          tag: 'mascota-pendientes',
+        });
+      }
+    }
+  }
+
+  const cache = new Map();
+
   for (const aviso of avisos) {
     if (!(await reservarAviso(conexion, aviso.usuarioId, aviso.clave))) continue;
 
+    const mascota = await mascotaDe(cache, conexion, aviso.usuarioId);
+    const { titulo, cuerpo } = textoMascota(mascota, aviso.tipo, aviso.datos);
+
     resumen.avisos += 1;
-    const r = await enviarAUsuario(conexion, aviso.usuarioId, aviso, aviso.filtro);
+    const r = await enviarAUsuario(conexion, aviso.usuarioId, { titulo, cuerpo, tag: aviso.tag }, aviso.filtro);
     resumen.enviados += r.enviados || 0;
     resumen.fallidos += r.fallidos || 0;
   }
@@ -337,6 +477,8 @@ module.exports = {
   borrarSuscripcion,
   enviarAUsuario,
   procesarPendientes,
+  registrarActividad,
+  contarPendientes,
   sumarMinutos,
   _webpush: () => webpush,
 };

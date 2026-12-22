@@ -339,7 +339,13 @@ exports.verActividadesDiariasDelUsuario = async (req, res) => {
       [Number(usuarioId)]
     );
 
-    const actividades = resultados.map(formatearActividadDiaria);
+    let actividades = resultados.map(formatearActividadDiaria);
+
+    try {
+      actividades = await adjuntarSubsDiarias(db, actividades, usuarioId);
+    } catch (_) {
+      // sin submisiones si la tabla aún no existe
+    }
 
     return res.status(200).json({
       status: 'ok',
@@ -685,9 +691,20 @@ exports.editarActividadDiaria = async (req, res) => {
       is_active: activa ? 1 : 0,
     };
 
+    // Si mandan la lista de submisiones, se deja exactamente así (agrega, renombra y quita).
+    if (Array.isArray(req.body?.submisiones)) {
+      await sincronizarSubsDiaria(connection, id, usuarioId, req.body.submisiones);
+    }
+
     await connection.commit();
 
-    const actividadRespuesta = formatearActividadDiaria(actividadActualizada);
+    let actividadRespuesta = formatearActividadDiaria(actividadActualizada);
+
+    try {
+      [actividadRespuesta] = await adjuntarSubsDiarias(db, [actividadRespuesta], usuarioId);
+    } catch (_) {
+      // sin submisiones si la tabla aún no existe
+    }
 
     const io = req.app.get('socketio');
 
@@ -1347,6 +1364,54 @@ async function insertarSubsDiaria(conexion, dailyId, usuarioId, nombres) {
   }
 }
 
+/**
+ * Deja las submisiones de una diaria igual a la lista recibida:
+ * [{ id, nombre }] actualiza, [{ nombre }] o 'texto' agrega, y las que no vengan se borran.
+ */
+async function sincronizarSubsDiaria(conexion, dailyId, usuarioId, lista) {
+  const [actuales] = await conexion.query(
+    'SELECT id FROM daily_subactividades WHERE daily_activity_id = ? AND user_id = ?',
+    [Number(dailyId), Number(usuarioId)]
+  );
+  const idsActuales = new Set(actuales.map((r) => Number(r.id)));
+
+  const limpia = (Array.isArray(lista) ? lista : [])
+    .map((item) => {
+      if (item && typeof item === 'object') {
+        return { id: Number(item.id) || null, nombre: limpiarNombreSub(item.nombre) };
+      }
+      return { id: null, nombre: limpiarNombreSub(item) };
+    })
+    .filter((item) => item.nombre)
+    .slice(0, 50);
+
+  const idsQueQuedan = new Set(limpia.filter((i) => i.id && idsActuales.has(i.id)).map((i) => i.id));
+
+  for (const idViejo of idsActuales) {
+    if (!idsQueQuedan.has(idViejo)) {
+      await conexion.query('DELETE FROM daily_subactividades WHERE id = ? AND user_id = ?', [idViejo, Number(usuarioId)]);
+    }
+  }
+
+  let orden = 0;
+  for (const item of limpia) {
+    orden += 1;
+    if (item.id && idsActuales.has(item.id)) {
+      await conexion.query('UPDATE daily_subactividades SET nombre = ?, orden = ? WHERE id = ? AND user_id = ?', [
+        item.nombre,
+        orden,
+        item.id,
+        Number(usuarioId),
+      ]);
+    } else {
+      await conexion.query(
+        'INSERT INTO daily_subactividades (daily_activity_id, user_id, nombre, orden) VALUES (?, ?, ?, ?)',
+        [Number(dailyId), Number(usuarioId), item.nombre, orden]
+      );
+    }
+  }
+}
+
 async function diariaCompletadaHoy(conexion, dailyId, usuarioId) {
   const [rows] = await conexion.query(
     'SELECT id FROM daily_activity_logs WHERE daily_activity_id = ? AND user_id = ? AND completed_date = ? LIMIT 1',
@@ -1565,4 +1630,4 @@ exports.editarDescripcionDiaria = async (req, res) => {
   }
 };
 
-exports._internos = { completarDiariaInterna, adjuntarSubsDiarias, insertarSubsDiaria, limpiarListaSubsDiaria };
+exports._internos = { completarDiariaInterna, adjuntarSubsDiarias, insertarSubsDiaria, limpiarListaSubsDiaria, sincronizarSubsDiaria };

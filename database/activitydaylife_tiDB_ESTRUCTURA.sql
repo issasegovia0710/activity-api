@@ -267,3 +267,8 @@ CREATE TABLE IF NOT EXISTS push_enviadas (
   CONSTRAINT fk_push_enviada_usuario FOREIGN KEY (usuario_id) REFERENCES usuario (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 
+-- ============================================================
+-- Versión 2.3.0: mensajes de la mascota
+-- ============================================================
+ALTER TABLE usuario_juego ADD COLUMN ultima_actividad DATETIME NULL DEFAULT NULL;
+ALTER TABLE push_suscripciones ADD COLUMN aviso_mascota TINYINT(1) NOT NULL DEFAULT 1;

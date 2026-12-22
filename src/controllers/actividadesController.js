@@ -8,6 +8,7 @@ const {
 const { codigoDiaMexico } = require('../utils/dias');
 const { sumarExpUsuario } = require('../utils/progreso');
 const { revisarMetaDiaria, estadoMetaDiaria, metaParaRespuesta } = require('../utils/metasDia');
+const { registrarActividad } = require('../utils/push');
 const { expMision, desgloseMision, armarDesglose, MONEDAS_POR_MISION } = require('../utils/juego');
 const { obtenerBonosUsuario, obtenerJuego, sumarMonedas } = require('../utils/datosJuego');
 
@@ -2507,6 +2508,9 @@ exports.verResumen = async (req, res) => {
     if (!usuario_id) {
       return res.status(401).json({ status: 'error', mensaje: 'No hay usuario en sesión' });
     }
+
+    // Abrir el inicio cuenta como "estuve en la app" (para los avisos de la mascota).
+    await registrarActividad(db, usuario_id);
 
     const hoy = fechaHoyMexico();
     const hace7 = sumarDiasAFechaTexto(hoy, -6);
