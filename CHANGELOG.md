@@ -1,5 +1,21 @@
 # Changelog — Activity API
 
+## 2.2.0 — 21 de diciembre de 2026
+
+### Notificaciones push (Web Push)
+- Paquete nuevo: `web-push`. Script `npm run vapid` para generar claves.
+- Tablas `push_suscripciones` y `push_enviadas`; columna `actividades.creada_en` (se crean solas).
+- Endpoints `/api/push/clave-publica`, `/suscribir`, `/desuscribir`, `/probar` y `/cron`.
+- El cron (cada minuto, desde cron-job.org) manda: misión activa, 10 min antes de vencer, misión vencida y vida diaria a su hora. Cada aviso una sola vez.
+- Variables nuevas en Vercel: `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `CRON_SECRET`, `VAPID_SUBJECT`. Ver `PUSH_NOTIFICACIONES.md`.
+
+### Submisiones en la vida diaria
+- Tablas `daily_subactividades` y `daily_subactividades_log` (estado por día).
+- `GET|POST /api/actividades/diarias/:id/submisiones`, `PUT|DELETE /api/actividades/diarias/submisiones/:subId`, `PUT /api/actividades/diarias/:id/descripcion`.
+- `POST /api/actividades/diarias` acepta `submisiones: []`.
+- `GET /api/actividades/diarias/hoy` trae `submisiones`, `submisiones_total` y `submisiones_completadas`.
+- Al marcar la última submisión del día, la vida diaria se completa sola (misma respuesta que completar-hoy, con `mision_completada: true`).
+
 ## 2.1.3 — 10 de diciembre de 2026
 
 - La meta ya no es diaria: contador acumulado en `usuario_juego.meta_progreso` (y `meta_bonos` con el total de premios); columnas nuevas que se crean solas.

@@ -8,6 +8,7 @@ const COLUMNAS_ACTIVIDADES = {
   exp_ganada: 'INT NULL DEFAULT NULL',
   multiplicador: 'INT NOT NULL DEFAULT 1',
   monedas_ganadas: 'INT NULL DEFAULT NULL',
+  creada_en: 'DATETIME NULL DEFAULT NULL',
 };
 
 // Columnas que se agregan a tablas que ya existen.
@@ -23,6 +24,64 @@ const COLUMNAS_EXTRA = {
 };
 
 const TABLAS = [
+  `
+    CREATE TABLE IF NOT EXISTS daily_subactividades (
+      id INT NOT NULL AUTO_INCREMENT,
+      daily_activity_id INT NOT NULL,
+      user_id INT NOT NULL,
+      nombre VARCHAR(200) NOT NULL,
+      orden INT NOT NULL DEFAULT 1,
+      created_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (id),
+      KEY idx_daily_subs_actividad (daily_activity_id),
+      KEY idx_daily_subs_usuario (user_id),
+      CONSTRAINT fk_daily_subs_actividad FOREIGN KEY (daily_activity_id) REFERENCES daily_activities (id) ON DELETE CASCADE,
+      CONSTRAINT fk_daily_subs_usuario FOREIGN KEY (user_id) REFERENCES usuario (id) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
+  `,
+  `
+    CREATE TABLE IF NOT EXISTS daily_subactividades_log (
+      id INT NOT NULL AUTO_INCREMENT,
+      sub_id INT NOT NULL,
+      user_id INT NOT NULL,
+      fecha DATE NOT NULL,
+      completed_at DATETIME NULL,
+      PRIMARY KEY (id),
+      UNIQUE KEY uq_daily_sub_dia (sub_id, fecha),
+      CONSTRAINT fk_daily_sub_log_sub FOREIGN KEY (sub_id) REFERENCES daily_subactividades (id) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
+  `,
+  `
+    CREATE TABLE IF NOT EXISTS push_suscripciones (
+      id INT NOT NULL AUTO_INCREMENT,
+      usuario_id INT NOT NULL,
+      endpoint TEXT NOT NULL,
+      endpoint_hash CHAR(64) NOT NULL,
+      p256dh VARCHAR(255) NOT NULL,
+      auth VARCHAR(255) NOT NULL,
+      aviso_inicio TINYINT(1) NOT NULL DEFAULT 1,
+      aviso_vencer TINYINT(1) NOT NULL DEFAULT 1,
+      aviso_diarias TINYINT(1) NOT NULL DEFAULT 1,
+      dispositivo VARCHAR(255) NULL,
+      ultimo_error VARCHAR(255) NULL,
+      created_at TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (id),
+      UNIQUE KEY uq_push_endpoint (endpoint_hash),
+      KEY idx_push_usuario (usuario_id),
+      CONSTRAINT fk_push_usuario FOREIGN KEY (usuario_id) REFERENCES usuario (id) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
+  `,
+  `
+    CREATE TABLE IF NOT EXISTS push_enviadas (
+      id INT NOT NULL AUTO_INCREMENT,
+      usuario_id INT NOT NULL,
+      clave VARCHAR(150) NOT NULL,
+      enviada_en DATETIME NULL,
+      PRIMARY KEY (id),
+      UNIQUE KEY uq_push_enviada (usuario_id, clave),
+      CONSTRAINT fk_push_enviada_usuario FOREIGN KEY (usuario_id) REFERENCES usuario (id) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci
+  `,
   `
     CREATE TABLE IF NOT EXISTS subactividades (
       id INT NOT NULL AUTO_INCREMENT,

@@ -495,6 +495,12 @@ exports.agregarActividadDiaria = async (req, res) => {
 
     const actividadRespuesta = formatearActividadDiaria(actividadCreada);
 
+    // Submisiones opcionales al crear: { submisiones: ['Lavar', 'Secar'] }
+    const subsNuevas = limpiarListaSubsDiaria(req.body?.submisiones);
+    if (subsNuevas.length) {
+      await insertarSubsDiaria(db, resultado.insertId, usuarioId, subsNuevas);
+    }
+
     const io = req.app.get('socketio');
 
     if (io) {
@@ -990,7 +996,14 @@ exports.verActividadesDiariasDeHoy = async (req, res) => {
       ]
     );
 
-    const actividades = resultados.map(formatearActividadDiariaHoy);
+    let actividades = resultados.map(formatearActividadDiariaHoy);
+
+    try {
+      actividades = await adjuntarSubsDiarias(db, actividades, usuarioId);
+    } catch (errorSubs) {
+      // Si la tabla de submisiones aún no existe, se manda la lista sin ellas.
+      console.error('No se pudieron leer submisiones de vida diaria:', errorSubs.message);
+    }
 
     return res.status(200).json({
       status: 'ok',
@@ -1014,6 +1027,156 @@ exports.verActividadesDiariasDeHoy = async (req, res) => {
   }
 };
 
+// ============================================================
+// Completar una vida diaria (lo usan el botón y las submisiones)
+// ============================================================
+
+function errorDiaria(status, mensaje, extra = {}) {
+  const error = new Error(mensaje);
+  error.status = status;
+  error.extra = extra;
+  return error;
+}
+
+/**
+ * Completa la vida diaria de hoy dentro de una transacción ya abierta.
+ * Lanza errores con .status (400/404/409) si no se puede.
+ */
+async function completarDiariaInterna(connection, usuarioId, actividadPrevia) {
+  if (!actividadPrevia) throw errorDiaria(404, 'Actividad diaria no encontrada');
+
+  if (Number(actividadPrevia.is_active || 0) !== 1) {
+    throw errorDiaria(400, 'Esta actividad diaria está pausada');
+  }
+
+  const id = Number(actividadPrevia.id);
+  const fechaHoy = obtenerFechaHoyMysql();
+  const diaHoy = obtenerCodigoDiaHoy();
+  const diasActividad = parsearDiasDesdeBD(actividadPrevia.repeat_days);
+
+  if (!diasActividad.includes(diaHoy)) {
+    throw errorDiaria(400, 'Esta misión diaria no corresponde al día de hoy', {
+      dia_hoy: diaHoy,
+      dias_actividad: diasActividad,
+    });
+  }
+
+  const [logsPrevios] = await connection.query(
+    `
+      SELECT id
+      FROM daily_activity_logs
+      WHERE daily_activity_id = ?
+        AND user_id = ?
+        AND completed_date = ?
+      LIMIT 1
+    `,
+    [id, Number(usuarioId), fechaHoy]
+  );
+
+  if (logsPrevios && logsPrevios.length > 0) {
+    throw errorDiaria(409, 'Esta misión diaria ya fue completada hoy');
+  }
+
+  const bonos = await obtenerBonosUsuario(connection, usuarioId);
+  const expBase = Number(actividadPrevia.exp_value || 0);
+  const expGanada = expDiaria(expBase, bonos);
+  const fechaHoraCompletada = obtenerFechaHoraServidorMexico();
+
+  const [resultadoLog] = await connection.query(
+    `
+      INSERT INTO daily_activity_logs (
+        daily_activity_id,
+        user_id,
+        completed_date,
+        completed_at,
+        exp_awarded
+      ) VALUES (?, ?, ?, ?, ?)
+    `,
+    [id, Number(usuarioId), fechaHoy, fechaHoraCompletada, expGanada]
+  );
+
+  // Guarda las monedas del registro (si la columna nueva todavía no existe, no pasa nada).
+  try {
+    await connection.query('UPDATE daily_activity_logs SET coins_awarded = ? WHERE id = ?', [
+      MONEDAS_POR_MISION,
+      resultadoLog.insertId,
+    ]);
+  } catch (_) {
+    // columna pendiente de migrar
+  }
+
+  // Al completar la diaria, sus submisiones de hoy quedan marcadas.
+  try {
+    await connection.query(
+      `
+        INSERT IGNORE INTO daily_subactividades_log (sub_id, user_id, fecha, completed_at)
+        SELECT ds.id, ds.user_id, ?, ?
+        FROM daily_subactividades ds
+        WHERE ds.daily_activity_id = ?
+          AND ds.user_id = ?
+      `,
+      [fechaHoy, fechaHoraCompletada, id, Number(usuarioId)]
+    );
+  } catch (_) {
+    // tabla de submisiones pendiente de crear
+  }
+
+  let progreso = await sumarExpUsuario(connection, usuarioId, expGanada);
+
+  // Desde la 2.1.2 la vida diaria también da monedas.
+  await sumarMonedas(connection, usuarioId, MONEDAS_POR_MISION);
+
+  // Meta de misiones: cada 15 completadas = +500 XP y +2 monedas (no se reinicia por día).
+  const metaDia = await revisarMetaDiaria(connection, usuarioId);
+  if (metaDia.progresoUsuario) {
+    progreso = {
+      ...metaDia.progresoUsuario,
+      subioNivel: progreso.subioNivel || metaDia.progresoUsuario.subioNivel,
+    };
+  }
+
+  const actividadRespuesta = {
+    ...formatearActividadDiaria(actividadPrevia),
+    completada_hoy: true,
+    completed_at: fechaHoraCompletada,
+    exp_awarded: expGanada,
+  };
+
+  return {
+    log_id: resultadoLog.insertId,
+    fecha: fechaHoy,
+    dia: diaHoy,
+    server_time: obtenerFechaHoraServidorMexico(),
+    server_timezone: ZONA_HORARIA_APP,
+    exp_base: expBase,
+    exp_ganada: expGanada,
+    bono_mascota_porcentaje: bonos.porcentaje_nivel,
+    meta_dia: metaParaRespuesta(metaDia),
+    monedas_ganadas: MONEDAS_POR_MISION,
+    desglose: armarDesglose({
+      lineas: desgloseDiaria(expBase, bonos),
+      monedasMision: MONEDAS_POR_MISION,
+      meta: metaDia,
+      tipo: 'diaria',
+    }),
+    actividad: actividadRespuesta,
+    usuario: progreso.usuario || null,
+    nivel_info: progreso.nivelInfo,
+    subio_nivel: progreso.subioNivel,
+  };
+}
+
+function avisarSocketDiaria(req, resultado) {
+  const io = req.app && req.app.get ? req.app.get('socketio') : null;
+
+  if (io) {
+    io.emit('actividad_diaria_completada_hoy', {
+      actividad: resultado.actividad,
+      usuario: resultado.usuario,
+    });
+  }
+}
+
 exports.completarActividadDiariaHoy = async (req, res) => {
   const connection = await db.getConnection();
 
@@ -1032,165 +1195,24 @@ exports.completarActividadDiariaHoy = async (req, res) => {
       });
     }
 
-    const actividadPrevia = await buscarActividadDiariaPorIdYUsuario(
-      id,
-      usuarioId,
-      connection
-    );
-
-    if (!actividadPrevia) {
-      await connection.rollback();
-
-      return res.status(404).json({
-        status: 'error',
-        mensaje: 'Actividad diaria no encontrada',
-      });
-    }
-
-    if (Number(actividadPrevia.is_active || 0) !== 1) {
-      await connection.rollback();
-
-      return res.status(400).json({
-        status: 'error',
-        mensaje: 'Esta actividad diaria está pausada',
-      });
-    }
-
-    const fechaHoy = obtenerFechaHoyMysql();
-    const diaHoy = obtenerCodigoDiaHoy();
-    const diasActividad = parsearDiasDesdeBD(actividadPrevia.repeat_days);
-
-    if (!diasActividad.includes(diaHoy)) {
-      await connection.rollback();
-
-      return res.status(400).json({
-        status: 'error',
-        mensaje: 'Esta misión diaria no corresponde al día de hoy',
-        dia_hoy: diaHoy,
-        dias_actividad: diasActividad,
-      });
-    }
-
-    const [logsPrevios] = await connection.query(
-      `
-        SELECT id
-        FROM daily_activity_logs
-        WHERE daily_activity_id = ?
-          AND user_id = ?
-          AND completed_date = ?
-        LIMIT 1
-      `,
-      [
-        Number(id),
-        Number(usuarioId),
-        fechaHoy,
-      ]
-    );
-
-    if (logsPrevios && logsPrevios.length > 0) {
-      await connection.rollback();
-
-      return res.status(409).json({
-        status: 'error',
-        mensaje: 'Esta misión diaria ya fue completada hoy',
-      });
-    }
-
-    const bonos = await obtenerBonosUsuario(connection, usuarioId);
-    const expBase = Number(actividadPrevia.exp_value || 0);
-    const expGanada = expDiaria(expBase, bonos);
-
-    const fechaHoraCompletada = obtenerFechaHoraServidorMexico();
-
-    const [resultadoLog] = await connection.query(
-      `
-        INSERT INTO daily_activity_logs (
-          daily_activity_id,
-          user_id,
-          completed_date,
-          completed_at,
-          exp_awarded
-        ) VALUES (?, ?, ?, ?, ?)
-      `,
-      [
-        Number(id),
-        Number(usuarioId),
-        fechaHoy,
-        fechaHoraCompletada,
-        expGanada,
-      ]
-    );
-
-    // Guarda las monedas del registro (si la columna nueva todavía no existe, no pasa nada).
-    try {
-      await connection.query('UPDATE daily_activity_logs SET coins_awarded = ? WHERE id = ?', [
-        MONEDAS_POR_MISION,
-        resultadoLog.insertId,
-      ]);
-    } catch (_) {
-      // columna pendiente de migrar
-    }
-
-    let progreso = await sumarExpUsuario(connection, usuarioId, expGanada);
-
-    // Desde la 2.1.2 la vida diaria también da monedas.
-    await sumarMonedas(connection, usuarioId, MONEDAS_POR_MISION);
-
-    // Meta de misiones: cada 15 completadas = +500 XP y +2 monedas (no se reinicia por día).
-    const metaDia = await revisarMetaDiaria(connection, usuarioId);
-    if (metaDia.progresoUsuario) {
-      progreso = {
-        ...metaDia.progresoUsuario,
-        subioNivel: progreso.subioNivel || metaDia.progresoUsuario.subioNivel,
-      };
-    }
-
-    const usuarioActualizadoRows = [progreso.usuario];
+    const actividadPrevia = await buscarActividadDiariaPorIdYUsuario(id, usuarioId, connection);
+    const resultado = await completarDiariaInterna(connection, usuarioId, actividadPrevia);
 
     await connection.commit();
 
-    const actividadRespuesta = {
-      ...formatearActividadDiaria(actividadPrevia),
-      completada_hoy: true,
-      completed_at: fechaHoraCompletada,
-      exp_awarded: expGanada,
-    };
-
-    const io = req.app.get('socketio');
-
-    if (io) {
-      io.emit('actividad_diaria_completada_hoy', {
-        actividad: actividadRespuesta,
-        usuario: usuarioActualizadoRows[0] || null,
-      });
-    }
+    avisarSocketDiaria(req, resultado);
 
     return res.status(200).json({
       status: 'ok',
       mensaje: 'Misión diaria completada correctamente',
-      log_id: resultadoLog.insertId,
-      fecha: fechaHoy,
-      dia: diaHoy,
-      server_time: obtenerFechaHoraServidorMexico(),
-      server_timezone: ZONA_HORARIA_APP,
-      exp_base: expBase,
-      exp_ganada: expGanada,
-      bono_mascota_porcentaje: bonos.porcentaje_nivel,
-      meta_dia: metaParaRespuesta(metaDia),
-      monedas_ganadas: MONEDAS_POR_MISION,
-      desglose: armarDesglose({
-        lineas: desgloseDiaria(expBase, bonos),
-        monedasMision: MONEDAS_POR_MISION,
-        meta: metaDia,
-        tipo: 'diaria',
-      }),
-      actividad: actividadRespuesta,
-      usuario: usuarioActualizadoRows[0] || null,
-      nivel_info: progreso.nivelInfo,
-      subio_nivel: progreso.subioNivel,
+      ...resultado,
     });
   } catch (error) {
     await connection.rollback();
+
+    if (error.status) {
+      return res.status(error.status).json({ status: 'error', mensaje: error.message, ...(error.extra || {}) });
+    }
 
     if (error.code === 'ER_DUP_ENTRY') {
       return res.status(409).json({
@@ -1212,3 +1234,335 @@ exports.completarActividadDiariaHoy = async (req, res) => {
     connection.release();
   }
 };
+
+// ============================================================
+// SUBMISIONES DE LA VIDA DIARIA
+// Cada día empiezan sin marcar; cuando marcas todas, la diaria se completa sola.
+// ============================================================
+
+function limpiarNombreSub(valor) {
+  return String(valor || '').trim().slice(0, 200);
+}
+
+function limpiarListaSubsDiaria(valor) {
+  if (!Array.isArray(valor)) return [];
+  return valor
+    .map((v) => limpiarNombreSub(typeof v === 'object' && v !== null ? v.nombre : v))
+    .filter(Boolean)
+    .slice(0, 50);
+}
+
+async function obtenerSubsDiaria(conexion, dailyId, usuarioId, fecha = obtenerFechaHoyMysql()) {
+  const [rows] = await conexion.query(
+    `
+      SELECT
+        ds.id,
+        ds.nombre,
+        ds.orden,
+        dsl.id AS log_id,
+        dsl.completed_at
+      FROM daily_subactividades ds
+      LEFT JOIN daily_subactividades_log dsl
+        ON dsl.sub_id = ds.id
+        AND dsl.fecha = ?
+      WHERE ds.daily_activity_id = ?
+        AND ds.user_id = ?
+      ORDER BY ds.orden ASC, ds.id ASC
+    `,
+    [fecha, Number(dailyId), Number(usuarioId)]
+  );
+
+  return rows.map((r) => ({
+    id: Number(r.id),
+    nombre: r.nombre,
+    orden: Number(r.orden || 0),
+    completada: r.log_id !== null && r.log_id !== undefined,
+    fecha_completada: r.completed_at ? normalizarFechaHoraMysql(r.completed_at) : null,
+  }));
+}
+
+// Agrega submisiones a varias diarias de golpe (para la lista de hoy).
+async function adjuntarSubsDiarias(conexion, actividades, usuarioId) {
+  if (!actividades.length) return actividades;
+
+  const ids = actividades.map((a) => Number(a.id));
+  const fecha = obtenerFechaHoyMysql();
+
+  const [rows] = await conexion.query(
+    `
+      SELECT
+        ds.id,
+        ds.daily_activity_id,
+        ds.nombre,
+        ds.orden,
+        dsl.id AS log_id
+      FROM daily_subactividades ds
+      LEFT JOIN daily_subactividades_log dsl
+        ON dsl.sub_id = ds.id
+        AND dsl.fecha = ?
+      WHERE ds.daily_activity_id IN (?)
+        AND ds.user_id = ?
+      ORDER BY ds.orden ASC, ds.id ASC
+    `,
+    [fecha, ids, Number(usuarioId)]
+  );
+
+  const porDiaria = new Map();
+  for (const r of rows) {
+    const lista = porDiaria.get(Number(r.daily_activity_id)) || [];
+    lista.push({
+      id: Number(r.id),
+      nombre: r.nombre,
+      orden: Number(r.orden || 0),
+      completada: r.log_id !== null && r.log_id !== undefined,
+    });
+    porDiaria.set(Number(r.daily_activity_id), lista);
+  }
+
+  return actividades.map((a) => {
+    const subs = porDiaria.get(Number(a.id)) || [];
+    return {
+      ...a,
+      submisiones: subs,
+      submisiones_total: subs.length,
+      submisiones_completadas: subs.filter((s) => s.completada).length,
+    };
+  });
+}
+
+async function insertarSubsDiaria(conexion, dailyId, usuarioId, nombres) {
+  const [maxRows] = await conexion.query(
+    'SELECT COALESCE(MAX(orden), 0) AS maximo FROM daily_subactividades WHERE daily_activity_id = ? AND user_id = ?',
+    [Number(dailyId), Number(usuarioId)]
+  );
+
+  let orden = Number(maxRows?.[0]?.maximo || 0);
+
+  for (const nombre of nombres) {
+    orden += 1;
+    await conexion.query(
+      'INSERT INTO daily_subactividades (daily_activity_id, user_id, nombre, orden) VALUES (?, ?, ?, ?)',
+      [Number(dailyId), Number(usuarioId), nombre, orden]
+    );
+  }
+}
+
+async function diariaCompletadaHoy(conexion, dailyId, usuarioId) {
+  const [rows] = await conexion.query(
+    'SELECT id FROM daily_activity_logs WHERE daily_activity_id = ? AND user_id = ? AND completed_date = ? LIMIT 1',
+    [Number(dailyId), Number(usuarioId), obtenerFechaHoyMysql()]
+  );
+  return rows.length > 0;
+}
+
+async function responderSubsDiaria(res, mensaje, dailyId, usuarioId, completado = null) {
+  const submisiones = await obtenerSubsDiaria(db, dailyId, usuarioId);
+  const completadaHoy = completado ? true : await diariaCompletadaHoy(db, dailyId, usuarioId);
+
+  return res.status(200).json({
+    status: 'ok',
+    mensaje: completado ? '¡Completaste todas las submisiones! La vida diaria quedó cumplida.' : mensaje,
+    daily_activity_id: Number(dailyId),
+    submisiones,
+    submisiones_total: submisiones.length,
+    submisiones_completadas: submisiones.filter((s) => s.completada).length,
+    completada_hoy: completadaHoy,
+    mision_completada: Boolean(completado),
+    ...(completado || {}),
+  });
+}
+
+async function buscarSubDiaria(conexion, subId, usuarioId, bloquear = false) {
+  const [rows] = await conexion.query(
+    `SELECT * FROM daily_subactividades WHERE id = ? AND user_id = ? LIMIT 1 ${bloquear ? 'FOR UPDATE' : ''}`,
+    [Number(subId), Number(usuarioId)]
+  );
+  return rows[0] || null;
+}
+
+// Si ya están todas marcadas hoy y la diaria toca hoy, se completa sola.
+async function revisarAutoCompletadoDiaria(connection, usuarioId, dailyId) {
+  const actividad = await buscarActividadDiariaPorIdYUsuario(dailyId, usuarioId, connection);
+  if (!actividad || Number(actividad.is_active || 0) !== 1) return null;
+
+  if (!parsearDiasDesdeBD(actividad.repeat_days).includes(obtenerCodigoDiaHoy())) return null;
+  if (await diariaCompletadaHoy(connection, dailyId, usuarioId)) return null;
+
+  const subs = await obtenerSubsDiaria(connection, dailyId, usuarioId);
+  if (!subs.length || subs.some((s) => !s.completada)) return null;
+
+  return completarDiariaInterna(connection, usuarioId, actividad);
+}
+
+// GET /api/actividades/diarias/:id/submisiones
+exports.verSubmisionesDiaria = async (req, res) => {
+  try {
+    const usuarioId = obtenerUsuarioId(req);
+    const actividad = await buscarActividadDiariaPorIdYUsuario(req.params.id, usuarioId, db);
+
+    if (!actividad) {
+      return res.status(404).json({ status: 'error', mensaje: 'Actividad diaria no encontrada' });
+    }
+
+    return responderSubsDiaria(res, 'Submisiones de hoy', actividad.id, usuarioId);
+  } catch (error) {
+    return res.status(500).json({ status: 'error', mensaje: 'Error al leer submisiones', detalle: error.message });
+  }
+};
+
+// POST /api/actividades/diarias/:id/submisiones  { nombre } o { submisiones: [...] }
+exports.agregarSubmisionDiaria = async (req, res) => {
+  try {
+    const usuarioId = obtenerUsuarioId(req);
+    const actividad = await buscarActividadDiariaPorIdYUsuario(req.params.id, usuarioId, db);
+
+    if (!actividad) {
+      return res.status(404).json({ status: 'error', mensaje: 'Actividad diaria no encontrada' });
+    }
+
+    const nombres = req.body?.submisiones
+      ? limpiarListaSubsDiaria(req.body.submisiones)
+      : [limpiarNombreSub(req.body?.nombre)].filter(Boolean);
+
+    if (!nombres.length) {
+      return res.status(400).json({ status: 'error', mensaje: 'Escribe el nombre de la submisión' });
+    }
+
+    await insertarSubsDiaria(db, actividad.id, usuarioId, nombres);
+
+    return responderSubsDiaria(res, 'Submisión agregada', actividad.id, usuarioId);
+  } catch (error) {
+    return res.status(500).json({ status: 'error', mensaje: 'Error al agregar submisión', detalle: error.message });
+  }
+};
+
+// PUT /api/actividades/diarias/submisiones/:subId  { nombre?, completada? }
+exports.editarSubmisionDiaria = async (req, res) => {
+  const connection = await db.getConnection();
+
+  try {
+    await connection.beginTransaction();
+
+    const usuarioId = obtenerUsuarioId(req);
+    const sub = await buscarSubDiaria(connection, req.params.subId, usuarioId, true);
+
+    if (!sub) {
+      await connection.rollback();
+      return res.status(404).json({ status: 'error', mensaje: 'Submisión no encontrada' });
+    }
+
+    const dailyId = Number(sub.daily_activity_id);
+    const fechaHoy = obtenerFechaHoyMysql();
+
+    if (req.body?.nombre !== undefined) {
+      const nombre = limpiarNombreSub(req.body.nombre);
+      if (!nombre) {
+        await connection.rollback();
+        return res.status(400).json({ status: 'error', mensaje: 'El nombre no puede quedar vacío' });
+      }
+      await connection.query('UPDATE daily_subactividades SET nombre = ? WHERE id = ?', [nombre, Number(sub.id)]);
+    }
+
+    let completado = null;
+
+    if (req.body?.completada !== undefined) {
+      const marcar =
+        req.body.completada === true || req.body.completada === 1 || req.body.completada === '1' || req.body.completada === 'true';
+
+      if (await diariaCompletadaHoy(connection, dailyId, usuarioId)) {
+        await connection.rollback();
+        return res.status(409).json({ status: 'error', mensaje: 'Esta vida diaria ya se cumplió hoy' });
+      }
+
+      if (marcar) {
+        await connection.query(
+          'INSERT IGNORE INTO daily_subactividades_log (sub_id, user_id, fecha, completed_at) VALUES (?, ?, ?, ?)',
+          [Number(sub.id), Number(usuarioId), fechaHoy, obtenerFechaHoraServidorMexico()]
+        );
+        completado = await revisarAutoCompletadoDiaria(connection, usuarioId, dailyId);
+      } else {
+        await connection.query('DELETE FROM daily_subactividades_log WHERE sub_id = ? AND fecha = ?', [
+          Number(sub.id),
+          fechaHoy,
+        ]);
+      }
+    }
+
+    await connection.commit();
+
+    if (completado) avisarSocketDiaria(req, completado);
+
+    return responderSubsDiaria(res, 'Submisión actualizada', dailyId, usuarioId, completado);
+  } catch (error) {
+    await connection.rollback();
+
+    if (error.status) {
+      return res.status(error.status).json({ status: 'error', mensaje: error.message, ...(error.extra || {}) });
+    }
+
+    return res.status(500).json({ status: 'error', mensaje: 'Error al editar submisión', detalle: error.message });
+  } finally {
+    connection.release();
+  }
+};
+
+// DELETE /api/actividades/diarias/submisiones/:subId
+exports.eliminarSubmisionDiaria = async (req, res) => {
+  const connection = await db.getConnection();
+
+  try {
+    await connection.beginTransaction();
+
+    const usuarioId = obtenerUsuarioId(req);
+    const sub = await buscarSubDiaria(connection, req.params.subId, usuarioId, true);
+
+    if (!sub) {
+      await connection.rollback();
+      return res.status(404).json({ status: 'error', mensaje: 'Submisión no encontrada' });
+    }
+
+    const dailyId = Number(sub.daily_activity_id);
+
+    await connection.query('DELETE FROM daily_subactividades WHERE id = ? AND user_id = ?', [Number(sub.id), Number(usuarioId)]);
+
+    // Si las que quedan ya estaban todas marcadas, se completa sola.
+    const completado = await revisarAutoCompletadoDiaria(connection, usuarioId, dailyId);
+
+    await connection.commit();
+
+    if (completado) avisarSocketDiaria(req, completado);
+
+    return responderSubsDiaria(res, 'Submisión eliminada', dailyId, usuarioId, completado);
+  } catch (error) {
+    await connection.rollback();
+    return res.status(500).json({ status: 'error', mensaje: 'Error al eliminar submisión', detalle: error.message });
+  } finally {
+    connection.release();
+  }
+};
+
+// PUT /api/actividades/diarias/:id/descripcion  { descripcion }  (notas)
+exports.editarDescripcionDiaria = async (req, res) => {
+  try {
+    const usuarioId = obtenerUsuarioId(req);
+    const actividad = await buscarActividadDiariaPorIdYUsuario(req.params.id, usuarioId, db);
+
+    if (!actividad) {
+      return res.status(404).json({ status: 'error', mensaje: 'Actividad diaria no encontrada' });
+    }
+
+    const descripcion = String(req.body?.descripcion || '').trim() || null;
+
+    await db.query('UPDATE daily_activities SET description = ? WHERE id = ? AND user_id = ?', [
+      descripcion,
+      Number(actividad.id),
+      Number(usuarioId),
+    ]);
+
+    return res.status(200).json({ status: 'ok', mensaje: 'Notas guardadas', descripcion });
+  } catch (error) {
+    return res.status(500).json({ status: 'error', mensaje: 'Error al guardar notas', detalle: error.message });
+  }
+};
+
+exports._internos = { completarDiariaInterna, adjuntarSubsDiarias, insertarSubsDiaria, limpiarListaSubsDiaria };

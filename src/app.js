@@ -9,6 +9,7 @@ const actividadesRoutes = require('./routes/actividadesRoutes');
 const mascotaRoutes = require('./routes/mascotaRoutes');
 const mascotasRoutes = require('./routes/mascotasRoutes');
 const iaRoutes = require('./routes/iaRoutes');
+const pushRoutes = require('./routes/pushRoutes');
 const { asegurarEsquema } = require('./config/schema');
 
 const app = express();
@@ -32,6 +33,7 @@ app.use('/api/actividades', actividadesRoutes);
 app.use('/api/mascota', mascotaRoutes);
 app.use('/api/mascotas', mascotasRoutes);
 app.use('/api/ia', iaRoutes);
+app.use('/api/push', pushRoutes);
 
 app.get('/', (req, res) => {
   res.json({ api: 'Activity Day Life', version: require('../package.json').version });

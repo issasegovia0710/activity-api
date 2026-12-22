@@ -573,10 +573,21 @@ async function crearSiguienteActividadSiAplica(connection, actividad) {
   ];
 
   const [resultado] = await connection.query(sql, valores);
+  await marcarCreadaEn(connection, resultado.insertId);
 
   await copiarSubactividades(connection, actividad.id, resultado.insertId, actividad.usuario_id);
 
   return resultado.insertId;
+}
+
+// Guarda cuándo se creó la misión (sirve para no mandar el aviso "misión activa"
+// de una misión que empieza en el mismo momento en que la creas).
+async function marcarCreadaEn(conexion, id) {
+  try {
+    await conexion.query('UPDATE actividades SET creada_en = ? WHERE id = ?', [fechaHoraMexico(), Number(id)]);
+  } catch (_) {
+    // La columna se crea sola; si aún no existe no pasa nada.
+  }
 }
 
 // Las misiones repetitivas heredan sus submisiones (sin completar) en la siguiente fecha.
@@ -1106,6 +1117,7 @@ exports.agregarActividad = async (req, res) => {
     ];
 
     const [resultado] = await db.query(sql, valores);
+    await marcarCreadaEn(db, resultado.insertId);
 
     const listaSubmisiones = limpiarListaSubmisiones(req.body.submisiones);
 
