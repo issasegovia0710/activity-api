@@ -1,5 +1,10 @@
 # Changelog — Activity API
 
+## 2.2.1 — 21 de diciembre de 2026
+
+- Arreglo: `web-push` 4.x es un módulo ESM y en Vercel no cargaba con `require()` (por eso `configurado: false`). Se fija `web-push@3.6.7` (CommonJS).
+- `/api/push/clave-publica` ahora dice el `motivo` cuando no está configurado.
+
 ## 2.2.0 — 21 de diciembre de 2026
 
 ### Notificaciones push (Web Push)

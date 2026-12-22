@@ -1,6 +1,6 @@
 {
   "name": "activity-api",
-  "version": "2.2.0",
+  "version": "2.2.1",
   "main": "src/app.js",
   "scripts": {
     "start": "node src/app.js",
@@ -16,7 +16,7 @@
     "mysql2": "^3.9.1",
     "sequelize": "^6.37.1",
     "socket.io": "^4.7.4",
-    "web-push": "^4.0.0"
+    "web-push": "3.6.7"
   },
   "devDependencies": {
     "nodemon": "^3.0.3"

@@ -2,6 +2,7 @@ const db = require('../config/db');
 const {
   clavePublica,
   pushConfigurado,
+  motivoNoConfigurado,
   guardarSuscripcion,
   borrarSuscripcion,
   enviarAUsuario,
@@ -13,6 +14,7 @@ exports.verClavePublica = (req, res) => {
   return res.status(200).json({
     status: 'ok',
     configurado: pushConfigurado(),
+    motivo: pushConfigurado() ? null : motivoNoConfigurado(),
     clave_publica: clavePublica() || null,
   });
 };

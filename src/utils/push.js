@@ -9,12 +9,23 @@ const crypto = require('crypto');
 const { fechaHoraMexico, fechaHoyMexico } = require('./tiempo');
 const { codigoDiaMexico } = require('./dias');
 
+// Ojo: se usa web-push 3.x (CommonJS). La 4.x es ESM y en Vercel no carga con require().
 let webpush = null;
+let errorWebPush = null;
 try {
   // eslint-disable-next-line global-require
   webpush = require('web-push');
-} catch (_) {
+} catch (error) {
   webpush = null;
+  errorWebPush = String(error?.message || error).slice(0, 200);
+}
+
+// Explica por qué no está listo (para /api/push/clave-publica).
+function motivoNoConfigurado() {
+  if (!webpush) return `No cargó el paquete web-push: ${errorWebPush || 'desconocido'}`;
+  if (!clavePublica()) return 'Falta VAPID_PUBLIC_KEY en Vercel';
+  if (!(process.env.VAPID_PRIVATE_KEY || '').trim()) return 'Falta VAPID_PRIVATE_KEY en Vercel';
+  return null;
 }
 
 // Ventana hacia atrás para alcanzar avisos si el cron se atrasó.
@@ -187,7 +198,7 @@ async function reservarAviso(conexion, usuarioId, clave) {
  *  - vida diaria de hoy a su hora, sin hacer -> "Vida diaria"
  */
 async function procesarPendientes(conexion) {
-  if (!asegurarVapid()) return { ok: false, mensaje: 'Faltan VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY o el paquete web-push.' };
+  if (!asegurarVapid()) return { ok: false, mensaje: motivoNoConfigurado() || 'Push no configurado' };
 
   const ahora = fechaHoraMexico();
   const desde = sumarMinutos(ahora, -VENTANA_MINUTOS);
@@ -321,6 +332,7 @@ async function procesarPendientes(conexion) {
 module.exports = {
   clavePublica,
   pushConfigurado,
+  motivoNoConfigurado,
   guardarSuscripcion,
   borrarSuscripcion,
   enviarAUsuario,
